@@ -6,7 +6,7 @@
   <title>Webcam Overlay</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%235b5fc7'/%3E%3Crect x='6' y='10' width='20' height='13' rx='3' fill='none' stroke='white' stroke-width='2'/%3E%3Ccircle cx='16' cy='16.5' r='3.5' fill='none' stroke='white' stroke-width='2'/%3E%3C/svg%3E">
   <!-- Bump ?v= together with APP_VERSION in app.js so Teams and GitHub Pages caches pick up new code. -->
-  <link rel="stylesheet" href="style.css?v=1.1.0">
+  <link rel="stylesheet" href="style.css?v=1.2.0">
 </head>
 <body>
   <main>
@@ -56,15 +56,26 @@
         <div class="row">
           <label for="banner-style">Style</label>
           <select id="banner-style">
-            <option value="bar">Dark with colour bar</option>
-            <option value="solid">Solid colour</option>
+            <option value="bar">Dark with color bar</option>
+            <option value="solid">Solid color</option>
             <option value="light">Light card</option>
             <option value="text">Text only</option>
           </select>
         </div>
         <div class="row">
-          <label for="banner-color">Colour</label>
+          <label for="banner-color">Color</label>
           <input id="banner-color" type="color">
+        </div>
+        <div class="row logo-row">
+          <span class="label" id="logo-label">Logo</span>
+          <div class="logo-ctl">
+            <label class="file">
+              <input id="logo-file" type="file" accept="image/png,image/jpeg,image/webp,image/svg+xml,.png,.jpg,.jpeg,.webp,.svg" aria-labelledby="logo-label logo-pick">
+              <span id="logo-pick" class="file-btn">Add logo…</span>
+            </label>
+            <span id="logo-name" class="file-name">None</span>
+            <button id="logo-remove" type="button" class="link" hidden>Remove</button>
+          </div>
         </div>
       </div>
 
@@ -75,10 +86,10 @@
           <option value="contain">Fit inside</option>
           <option value="cover">Fill and crop</option>
           <option value="tl">Top left</option>
-          <option value="tc">Top centre</option>
+          <option value="tc">Top center</option>
           <option value="tr">Top right</option>
           <option value="bl">Bottom left</option>
-          <option value="bc">Bottom centre</option>
+          <option value="bc">Bottom center</option>
           <option value="br">Bottom right</option>
         </select>
       </div>
@@ -102,11 +113,11 @@
         <label class="check"><input id="chroma" type="checkbox"> Remove green screen</label>
         <div id="chroma-opts" class="group">
           <div class="key-pick">
-            <canvas id="source-view" width="160" height="90" title="Click the background colour to use it as the key colour" aria-label="Overlay preview. Click a colour to remove it."></canvas>
+            <canvas id="source-view" width="160" height="90" title="Click the background color to use it as the key color" aria-label="Overlay preview. Click a color to remove it."></canvas>
             <div class="key-side">
-              <p class="hint">Click the screen colour in the picture, or:</p>
+              <p class="hint">Click the screen color in the picture, or:</p>
               <div class="key-buttons">
-                <input id="key-color" type="color" aria-label="Key colour">
+                <input id="key-color" type="color" aria-label="Key color">
                 <button id="auto-key" type="button">Auto</button>
               </div>
             </div>
@@ -143,6 +154,6 @@
   </main>
   <div id="drop-hint" class="drop-hint" hidden>Drop to add overlay</div>
   <script src="MicrosoftTeams.min.js?v=2.60.0"></script>
-  <script src="app.js?v=1.1.0"></script>
+  <script src="app.js?v=1.2.0"></script>
 </body>
 </html>

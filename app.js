@@ -7,7 +7,7 @@
   'use strict';
 
   // Bump together with the ?v= query strings in index.html.
-  const APP_VERSION = '1.1.0';
+  const APP_VERSION = '1.2.0';
 
   // Must match the filter ids in the Teams app manifest.
   const TEST_ID = '90d94a25-889f-47f8-89cd-cc1b2dc91862';
@@ -228,7 +228,10 @@
     ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r);
     ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath();
   }
-  function renderBanner(b) {
+  // The logo sits to the left of the text, as tall as the text block, keeping its shape.
+  // Very wide logos are capped at LOGO_MAX_ASPECT times their height.
+  const LOGO_MAX_ASPECT = 3, LOGO_GAP = 22;
+  function renderBanner(b, logo) {
     const name = (b.name || '').trim() || 'Your name';
     const title = (b.title || '').trim();
     const nameFont = '600 56px ' + BANNER_FONT, titleFont = '400 34px ' + BANNER_FONT;
@@ -236,9 +239,15 @@
     m.font = nameFont; const nw = m.measureText(name).width;
     m.font = titleFont; const tw = title ? m.measureText(title).width : 0;
     const pad = b.style === 'text' ? 12 : 28, bar = b.style === 'bar' || b.style === 'light' ? 10 : 0, gap = bar ? 22 : 0;
-    const textW = Math.max(nw, tw);
-    const w = Math.ceil(pad + bar + gap + textW + pad + 8);
-    const h = Math.ceil(pad + 64 + (title ? 44 : 0) + pad);
+    const textW = Math.max(nw, tw), textH = 64 + (title ? 44 : 0);
+    let lw = 0, lh = 0;
+    if (logo) {
+      lh = textH; lw = lh * logo.w / logo.h;
+      if (lw > lh * LOGO_MAX_ASPECT) { lw = lh * LOGO_MAX_ASPECT; lh = lw * logo.h / logo.w; }
+    }
+    const logoSpace = logo ? Math.ceil(lw) + LOGO_GAP : 0;
+    const w = Math.ceil(pad + bar + gap + logoSpace + textW + pad + 8);
+    const h = Math.ceil(pad + textH + pad);
     const c = document.createElement('canvas');
     c.width = w; c.height = h;
     const ctx = c.getContext('2d');
@@ -256,12 +265,56 @@
     } else {
       ctx.shadowColor = 'rgba(0,0,0,0.85)'; ctx.shadowBlur = 10; ctx.shadowOffsetY = 2;
     }
-    const tx = pad + bar + gap;
+    if (logo) {
+      ctx.save();
+      if (b.style !== 'text') { ctx.shadowColor = 'transparent'; }
+      ctx.imageSmoothingQuality = 'high';
+      ctx.drawImage(logo.canvas, pad + bar + gap, pad + (textH - lh) / 2, lw, lh);
+      ctx.restore();
+    }
+    const tx = pad + bar + gap + logoSpace;
     ctx.textBaseline = 'top';
     ctx.font = nameFont; ctx.fillStyle = fg; ctx.fillText(name, tx, pad - 2);
     if (title) { ctx.font = titleFont; ctx.fillStyle = sub; ctx.fillText(title, tx, pad + 64); }
     return { kind: 'banner', canvas: c, w, h, byHeight: true, rev: Math.random() };
   }
+
+  // ---------- banner logo -------------------------------------------------------
+  // Decoded once into a canvas and kept in memory per banner; the file itself lives in IndexedDB.
+  // The banner is re-drawn only when its settings change, so the logo costs nothing per video frame.
+  const LOGO_TYPES = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp', svg: 'image/svg+xml', gif: 'image/gif' };
+  const LOGO_MAX_BYTES = 10e6, LOGO_PX = 256; // rasterized height, about 2x its largest drawn size
+  const logos = new Map(); // item id -> { canvas, w, h }
+  function logoType(file) {
+    const ext = ((file.name || '').split('.').pop() || '').toLowerCase();
+    const t = file.type || LOGO_TYPES[ext] || '';
+    return Object.values(LOGO_TYPES).includes(t) ? t : '';
+  }
+  async function decodeLogo(blob) {
+    const url = URL.createObjectURL(blob);
+    try {
+      const img = new Image();
+      img.src = url;
+      try { await img.decode(); } catch { throw new Error('This logo file could not be read. Try a PNG, JPG, WebP or SVG.'); }
+      let w = img.naturalWidth || 300, h = img.naturalHeight || 150;
+      const s = LOGO_PX / h; w = Math.max(1, Math.round(Math.min(w * s, LOGO_PX * LOGO_MAX_ASPECT * 2))); h = LOGO_PX;
+      const c = document.createElement('canvas');
+      c.width = w; c.height = h;
+      const ctx = c.getContext('2d');
+      ctx.imageSmoothingQuality = 'high';
+      ctx.drawImage(img, 0, 0, w, h);
+      return { canvas: c, w, h };
+    } finally { URL.revokeObjectURL(url); }
+  }
+  async function ensureLogo(item) {
+    if (!item.banner || !item.banner.logo) return null;
+    if (logos.has(item.id)) return logos.get(item.id);
+    const blob = await dbGet('logo:' + item.id);
+    if (!blob) { log('The saved logo for "' + item.name + '" is missing. Add it again.'); return null; }
+    try { const l = await decodeLogo(blob); logos.set(item.id, l); return l; }
+    catch (e) { log('Could not open logo:', e); return null; }
+  }
+  const bannerSource = (item) => renderBanner(item.banner, item.banner.logo ? logos.get(item.id) : null);
 
   // ---------- library -----------------------------------------------------------
   let loadToken = 0;
@@ -287,7 +340,7 @@
   }
 
   async function buildSource(item) {
-    if (item.kind === 'banner') return renderBanner(item.banner);
+    if (item.kind === 'banner') { await ensureLogo(item); return bannerSource(item); }
     const blob = await dbGet('blob:' + item.id);
     if (!blob) throw new Error('The saved file for "' + item.name + '" is missing. Add it again.');
     return decodeBlob(blob, item.type);
@@ -362,7 +415,7 @@
     state.items.push(item);
     loadToken++;
     state.activeId = item.id;
-    setSource(renderBanner(item.banner));
+    setSource(bannerSource(item));
     item.thumb = makeThumb(state.source.canvas, state.source.w, state.source.h);
     saveLibraryNow();
     renderAll();
@@ -377,6 +430,7 @@
     const [item] = state.items.splice(idx, 1);
     log('Removed overlay:', item.name);
     dbDel('blob:' + id);
+    if (item.kind === 'banner') { dbDel('logo:' + id); logos.delete(id); }
     if (state.activeId === id) {
       const next = state.items[Math.min(idx, state.items.length - 1)];
       await activate(next ? next.id : null);
@@ -957,8 +1011,8 @@ void main() {
     renderStatus();
   }, 1000);
 
-  // ---------- key colour detection ----------------------------------------------
-  // Looks at the outer ring of the overlay and finds the dominant saturated colour.
+  // ---------- key color detection ----------------------------------------------
+  // Looks at the outer ring of the overlay and finds the dominant saturated color.
   function detectKey(img, w, h) {
     try {
       const cw = 160, ch = Math.max(8, Math.round(160 * h / w));
@@ -1070,6 +1124,9 @@ void main() {
       const b = item.banner;
       setVal($('banner-name'), b.name); setVal($('banner-title'), b.title);
       setVal($('banner-style'), b.style); setVal($('banner-color'), b.color);
+      $('logo-name').textContent = b.logo ? b.logo.name : 'None';
+      $('logo-remove').hidden = !b.logo;
+      $('logo-pick').textContent = b.logo ? 'Change…' : 'Add logo…';
     }
     setVal($('fit'), s.fit);
     const edge = !['fill', 'contain', 'cover'].includes(s.fit);
@@ -1166,7 +1223,7 @@ void main() {
     setTimeout(() => { $('copy-diag').textContent = 'Copy diagnostics'; }, 2500);
   }
 
-  // Shows the overlay without keying so you can click the screen colour.
+  // Shows the overlay without keying so you can click the screen color.
   function renderSourceView() {
     const item = activeItem();
     const cv = $('source-view');
@@ -1194,7 +1251,7 @@ void main() {
     if (!n) return;
     item.settings.keyColor = toHex(sr / n, sg / n, sb / n);
     item.settings.chroma = true;
-    log('Key colour picked:', item.settings.keyColor);
+    log('Key color picked:', item.settings.keyColor);
     settingsUpdated();
   }
 
@@ -1203,9 +1260,9 @@ void main() {
     const d = drawableOf(state.source);
     if (!item || !d) return;
     const k = detectKey(d.img, d.w, d.h);
-    if (!k) { log('No clear background colour found at the edges. Click the colour in the picture instead.'); return; }
+    if (!k) { log('No clear background color found at the edges. Click the color in the picture instead.'); return; }
     item.settings.keyColor = k.hex; item.settings.chroma = true;
-    log('Auto key colour:', k.hex, '(' + Math.round(k.frac * 100) + '% of the border)');
+    log('Auto key color:', k.hex, '(' + Math.round(k.frac * 100) + '% of the border)');
     settingsUpdated();
   }
 
@@ -1267,10 +1324,41 @@ void main() {
     b.style = $('banner-style').value;
     b.color = $('banner-color').value;
     if (item.name === 'Name banner' || item.name === item.autoName) { item.autoName = b.name.trim() || 'Name banner'; item.name = item.autoName; }
-    setSource(renderBanner(b));
+    redrawBanner(item);
+  }
+  function redrawBanner(item) {
+    if (item !== activeItem()) { const src = bannerSource(item); item.thumb = makeThumb(src.canvas, src.w, src.h); saveLibrarySoon(); renderLibrary(); return; }
+    setSource(bannerSource(item));
     item.thumb = makeThumb(state.source.canvas, state.source.w, state.source.h);
     renderLibrary();
     settingsUpdated();
+  }
+
+  async function setLogo(file) {
+    const item = activeItem();
+    if (!item || item.kind !== 'banner' || !file) return;
+    const type = logoType(file);
+    if (!type) { log('Pick a PNG, JPG, WebP or SVG file for the logo.'); return; }
+    if (file.size > LOGO_MAX_BYTES) { log('That logo file is over 10 MB. Pick a smaller one.'); return; }
+    let logo;
+    try { logo = await decodeLogo(file.type ? file : new Blob([file], { type })); }
+    catch (e) { log('Could not load logo', file.name + ':', e); return; }
+    await dbSet('logo:' + item.id, file.type ? file : new Blob([file], { type }));
+    logos.set(item.id, logo);
+    item.banner.logo = { name: file.name };
+    log('Logo added to', item.name + ':', file.name);
+    redrawBanner(item);
+    renderEditor();
+  }
+  function removeLogo() {
+    const item = activeItem();
+    if (!item || item.kind !== 'banner' || !item.banner.logo) return;
+    delete item.banner.logo;
+    logos.delete(item.id);
+    dbDel('logo:' + item.id);
+    log('Logo removed from', item.name);
+    redrawBanner(item);
+    renderEditor();
   }
 
   function wireUi() {
@@ -1282,6 +1370,11 @@ void main() {
       e.target.value = '';
     });
     $('add-banner').addEventListener('click', addBanner);
+    $('logo-file').addEventListener('change', async (e) => {
+      await setLogo(e.target.files && e.target.files[0]);
+      e.target.value = '';
+    });
+    $('logo-remove').addEventListener('click', removeLogo);
     for (const id of ['fit', 'size', 'margin', 'opacity', 'chroma', 'key-color', 'similarity', 'smoothness']) {
       $(id).addEventListener('input', settingChanged);
     }
@@ -1438,7 +1531,8 @@ void main() {
     select(id) { state.selected = id; bump(); renderAll(); },
     settings() { const i = activeItem(); return i && i.settings; },
     updateSettings(p) { const i = activeItem(); Object.assign(i.settings, p); settingsUpdated(); },
-    updateBanner(p) { const i = activeItem(); Object.assign(i.banner, p); setSource(renderBanner(i.banner)); settingsUpdated(); },
+    updateBanner(p) { const i = activeItem(); Object.assign(i.banner, p); setSource(bannerSource(i)); settingsUpdated(); },
+    setLogo, removeLogo, logos,
     useRenderer(mode) { R.mode = mode; R.gl = null; R.allowSoftware = true; keyedCache.key = ''; yuvCache.key = ''; },
   };
 
