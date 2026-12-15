@@ -1,0 +1,20 @@
+# Browser tests
+
+Two Playwright scripts that run the filter page in headless Chromium, with no Teams needed.
+
+| Script | What it checks |
+| --- | --- |
+| `overlay.test.js` | Compositing through both Teams frame paths (VideoFrame and NV12) with the WebGL and 2D renderers, placement, green-screen auto-detection and keying, GIF animation, name banner, the overlay library (add, remove, persist across reload), "latest pick wins", migration from 1.0 storage, and the software-WebGL fallback |
+| `teams-handshake.test.js` | The Teams handshake against a fake SDK: effect selection, the "Press Apply" pending note, Turn off, rejecting unknown effect ids, the diagnostics panel, and the error shown when Teams refuses the frame handler |
+
+## Running
+
+```sh
+python3 tests/serve.py 8765 &      # serves the repo root
+PORT=8765 node tests/overlay.test.js
+PORT=8765 node tests/teams-handshake.test.js
+```
+
+Needs Node and the `playwright` package with Chromium. Each script prints PASS/FAIL lines and exits non-zero on failure.
+
+The ms-per-frame numbers it prints come from software rendering in headless Chromium, so they say little about speed on a real GPU.

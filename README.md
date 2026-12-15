@@ -12,11 +12,16 @@ The app has two parts, both in this repo:
 
 ## Features
 
-- Two filters in Teams: **Overlay test** (a test frame) and **My overlay** (your own file).
-- Overlay a PNG, GIF, WebP, JPEG, MP4, WebM or MOV file. Videos loop silently.
-- Placement: stretch, fit inside, fill and crop, or a corner (with a size slider).
+- Two filters in Teams: **Overlay test** (a test frame) and **My overlay** (your own overlay), plus a **Turn off** button.
+- **Overlay library:** keep several overlays and switch with one click. Add files with the picker or by dropping them on the panel.
+- Overlay a PNG, GIF, animated WebP/APNG, JPEG, MP4, WebM or MOV file. Videos loop silently.
+- **Name banner:** type your name and title and get a lower-third banner in one of four styles, no image needed.
+- Placement: stretch, fit inside, fill and crop, or a corner or edge (top/bottom left, centre, right) with size and margin sliders.
 - Opacity control.
-- Green-screen removal with key color, similarity and edge softness.
+- Green-screen removal: the key colour is detected automatically when you add a video, you can click the screen colour in a preview to pick it, and similarity and edge softness are adjustable.
+- GPU (WebGL2) compositing, with an automatic fallback to a 2D canvas when only software WebGL is available or frames are slow.
+- In a meeting, the panel tells you to press **Apply** in Teams after you pick an effect.
+- **Status and diagnostics** shows the app and SDK versions, which frame path Teams uses, camera size, renderer, frame rate and errors, with a Copy button for bug reports.
 - "Preview in this browser" mode to try overlays with your webcam outside Teams.
 
 Your own preview in Teams is mirrored, so text in an overlay looks backwards to you. Everyone else sees it the right way round.
@@ -54,6 +59,14 @@ When you change the manifest, bump `version` (for example `1.0.0` to `1.0.1`) so
 ## Trying it without Teams
 
 Open https://ericchantry.github.io/teams-overlay/ in a normal browser and use **Preview in this browser**.
+
+## Releasing a change
+
+Bump `APP_VERSION` in `app.js` and the `?v=` query strings in `index.html` together. That makes Teams and the GitHub Pages cache load the new code, and the version shows under **Status and diagnostics** so you can confirm it.
+
+## Tests
+
+See [tests/README.md](tests/README.md).
 
 ## License
 
