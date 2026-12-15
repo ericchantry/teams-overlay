@@ -1,0 +1,53 @@
+{
+  "$schema": "https://developer.microsoft.com/json-schemas/teams/vDevPreview/MicrosoftTeams.schema.json",
+  "manifestVersion": "devPreview",
+  "version": "1.0.0",
+  "id": "ca7f16bb-f504-4a8d-9d39-93c29de3a8b0",
+  "packageName": "io.github.ericchantry.teamsoverlay",
+  "developer": {
+    "name": "Eric Chantry",
+    "websiteUrl": "https://ericchantry.github.io/teams-overlay/",
+    "privacyUrl": "https://ericchantry.github.io/teams-overlay/privacy.html",
+    "termsOfUseUrl": "https://ericchantry.github.io/teams-overlay/privacy.html"
+  },
+  "icons": {
+    "color": "icon-color.png",
+    "outline": "icon-outline.png"
+  },
+  "name": {
+    "short": "Webcam Overlay",
+    "full": "Webcam Overlay"
+  },
+  "description": {
+    "short": "Put a picture, GIF or green-screen video over your camera.",
+    "full": "Adds a PNG, GIF or video (with optional green-screen removal) on top of your outgoing Teams camera. Files stay on your computer."
+  },
+  "accentColor": "#5B5FC7",
+  "authorization": {
+    "permissions": {
+      "resourceSpecific": [
+        { "name": "CameraStream.Read.User", "type": "Delegated" },
+        { "name": "OutgoingVideoStream.Write.User", "type": "Delegated" }
+      ]
+    }
+  },
+  "validDomains": ["ericchantry.github.io"],
+  "localizationInfo": {
+    "defaultLanguageTag": "en-us"
+  },
+  "meetingExtensionDefinition": {
+    "videoFilters": [
+      {
+        "id": "90d94a25-889f-47f8-89cd-cc1b2dc91862",
+        "name": "Others_Overlay test",
+        "thumbnail": "thumb-test.png"
+      },
+      {
+        "id": "2e8f343f-7adb-454e-bfcd-500d3deba560",
+        "name": "Others_My overlay",
+        "thumbnail": "thumb-custom.png"
+      }
+    ],
+    "videoFiltersConfigurationUrl": "https://ericchantry.github.io/teams-overlay/"
+  }
+}
