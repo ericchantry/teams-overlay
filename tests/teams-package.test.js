@@ -1,0 +1,62 @@
+// Checks the Teams app package in teams-app/: every file the manifest names is
+// there and in the build script, filter thumbnails match the format of
+// Microsoft's teams-videoapp-sample (74x42 RGBA PNG), and Chromium can draw them.
+const fs = require('fs');
+const path = require('path');
+const zlib = require('zlib');
+const { chromium } = require('playwright');
+let fails = 0;
+const check = (n, c, x = '') => { console.log((c ? 'PASS ' : 'FAIL ') + n + (x ? '  ' + x : '')); if (!c) fails++; };
+const root = path.join(__dirname, '..');
+const dir = path.join(root, 'teams-app');
+const manifest = JSON.parse(fs.readFileSync(path.join(dir, 'manifest.json'), 'utf8'));
+const build = fs.readFileSync(path.join(root, 'scripts', 'build-teams-package.sh'), 'utf8');
+const appJs = fs.readFileSync(path.join(root, 'app.js'), 'utf8');
+
+function pngInfo(buf) {
+  if (buf.slice(0, 8).toString('hex') !== '89504e470d0a1a0a') return null;
+  const chunks = []; let i = 8, crcOk = true;
+  while (i < buf.length) {
+    const len = buf.readUInt32BE(i), type = buf.slice(i + 4, i + 8).toString('latin1');
+    const crc = buf.readUInt32BE(i + 8 + len);
+    if (zlib.crc32 && zlib.crc32(buf.slice(i + 4, i + 8 + len)) !== crc) crcOk = false;
+    chunks.push(type); i += 12 + len;
+  }
+  return { w: buf.readUInt32BE(16), h: buf.readUInt32BE(20), colorType: buf[25], chunks, crcOk, trailing: i !== buf.length };
+}
+
+const filters = (manifest.meetingExtensionDefinition || {}).videoFilters || [];
+const files = [manifest.icons.color, manifest.icons.outline, ...filters.map((f) => f.thumbnail)];
+check('manifest names two filters', filters.length === 2);
+for (const f of files) {
+  check(`${f} exists in teams-app/`, fs.existsSync(path.join(dir, f)));
+  check(`${f} is zipped by the build script`, build.includes(f));
+}
+for (const f of filters) {
+  check(`filter "${f.name}" id is a GUID`, /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(f.id));
+  check(`filter "${f.name}" id is handled in app.js`, appJs.includes(f.id));
+  check(`filter "${f.name}" thumbnail is a relative path`, !/^[a-z]+:|^\//i.test(f.thumbnail));
+  const info = pngInfo(fs.readFileSync(path.join(dir, f.thumbnail)));
+  check(`${f.thumbnail} is a 74x42 RGBA PNG with sRGB`, info && info.w === 74 && info.h === 42 && info.colorType === 6 && info.chunks.includes('sRGB'),
+    info ? `${info.w}x${info.h} colorType=${info.colorType} chunks=${info.chunks.join(',')}` : 'not a PNG');
+  check(`${f.thumbnail} has valid chunk CRCs and no trailing bytes`, info && info.crcOk && !info.trailing);
+}
+const color = pngInfo(fs.readFileSync(path.join(dir, manifest.icons.color)));
+const outline = pngInfo(fs.readFileSync(path.join(dir, manifest.icons.outline)));
+check('color icon is 192x192', color && color.w === 192 && color.h === 192);
+check('outline icon is 32x32 with alpha', outline && outline.w === 32 && outline.h === 32 && (outline.colorType === 6 || outline.chunks.includes('tRNS')));
+
+(async () => {
+  const browser = await chromium.launch();
+  const page = await browser.newPage();
+  for (const f of files) {
+    const b64 = fs.readFileSync(path.join(dir, f)).toString('base64');
+    const ok = await page.evaluate((src) => new Promise((res) => {
+      const img = new Image(); img.onload = () => res(img.naturalWidth > 0); img.onerror = () => res(false); img.src = src;
+    }), 'data:image/png;base64,' + b64);
+    check(`Chromium draws ${f}`, ok);
+  }
+  await browser.close();
+  console.log(fails ? `${fails} FAILED` : 'ALL PASS');
+  process.exit(fails ? 1 : 0);
+})();

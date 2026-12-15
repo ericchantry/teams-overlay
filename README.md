@@ -46,7 +46,9 @@ If you host it somewhere else, update these fields in `teams-app/manifest.json` 
 
 This writes `dist/webcam-overlay-teams-app.zip`. The manifest and images must be at the top level of the zip, not inside a folder. To do it by hand, select the five files inside `teams-app/` and zip them directly.
 
-When you change the manifest, bump `version` (for example `1.0.0` to `1.0.1`) so Teams picks up the update.
+When you change the manifest or any image in `teams-app/`, bump `version` (for example `1.0.1` to `1.0.2`) so Teams picks up the update.
+
+Filter thumbnails are 74x42 RGBA PNGs, the same size and format as Microsoft's [teams-videoapp-sample](https://github.com/microsoft/teams-videoapp-sample/tree/main/manifest). `tests/teams-package.test.js` checks this.
 
 ## Installing in Teams
 
@@ -55,6 +57,10 @@ When you change the manifest, bump `version` (for example `1.0.0` to `1.0.1`) so
 3. In Teams, open **Apps > Manage your apps > Upload an app > Upload a custom app**, and pick `webcam-overlay-teams-app.zip` ([Upload your custom app](https://learn.microsoft.com/en-us/microsoftteams/platform/concepts/deploy-and-publish/apps-upload)).
 4. Join or start a meeting, open **Video effects**, and pick **Overlay test** or **My overlay**.
 5. With **My overlay** selected, choose your file and adjust placement, opacity and green-screen settings in the panel.
+
+### Updating the package
+
+To replace an installed copy, upload the new zip the same way (**Apps > Manage your apps > Upload an app > Upload a custom app**). If Teams offers **Update** or **Replace**, take it. If the filter tile in **Video effects** still shows a broken image, remove the app (**Apps > Manage your apps**, find Webcam Overlay, **...** > **Remove**), fully quit Teams from the tray icon, open it again and upload the zip. Neither step needs admin rights on the laptop.
 
 ## Trying it without Teams
 
