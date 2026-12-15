@@ -15,7 +15,7 @@ const check = (name, cond, extra = '') => { console.log((cond ? 'PASS ' : 'FAIL 
   await page.goto(BASE);
   await page.waitForFunction(() => window.__overlay);
   await page.evaluate(() => window.__overlay.restored);
-  check('version shown', (await page.evaluate(() => window.__overlay.APP_VERSION)) === '1.1.0');
+  check('version shown', (await page.evaluate(() => window.__overlay.APP_VERSION)) === '1.2.0');
   check('status line standalone', (await page.textContent('#status-line')).includes('Not in Teams'));
 
   // helpers in page
@@ -59,13 +59,13 @@ const check = (name, cond, extra = '') => { console.log((cond ? 'PASS ' : 'FAIL 
     const info = await page.evaluate(() => window.__overlay.renderer.mode + ' ' + window.__overlay.renderer.info);
     console.log('   renderer:', info);
   }
-  // corner placement, bottom-centre
+  // corner placement, bottom-center
   await page.evaluate(() => window.__overlay.useRenderer('webgl'));
   await page.evaluate(() => window.__overlay.updateSettings({ fit: 'bc', size: 20, margin: 5 }));
   {
-    // overlay 256x128 (20% of 1280) centred, bottom margin 64 → spans y 528..656, x 512..768; left half red = x 512..640
+    // overlay 256x128 (20% of 1280) centerd, bottom margin 64 → spans y 528..656, x 512..768; left half red = x 512..640
     const r = await page.evaluate(async () => (await T.sample(1280, 720, [[560, 600], [700, 600], [560, 400]])).pts);
-    check('bottom-centre placement', r[0][0] > 240 && r[0][1] < 20 && Math.abs(r[1][0] - 128) < 4 && Math.abs(r[2][0] - 128) < 4, JSON.stringify(r));
+    check('bottom-center placement', r[0][0] > 240 && r[0][1] < 20 && Math.abs(r[1][0] - 128) < 4 && Math.abs(r[2][0] - 128) < 4, JSON.stringify(r));
   }
   // NV12 path both renderers
   for (const mode of ['webgl', '2d']) {
@@ -94,11 +94,11 @@ const check = (name, cond, extra = '') => { console.log((cond ? 'PASS ' : 'FAIL 
           if (Math.abs(p[0] - 128) < 12 && Math.abs(p[1] - 128) < 12 && Math.abs(p[2] - 128) < 12) keyed++;
         }
         const c = res.px(Math.floor(640 * sx), Math.floor(360 * sy));
-        return { frac: keyed / n, centre: c };
+        return { frac: keyed / n, center: c };
       }, [W, H]);
       const ms = await page.evaluate(([W, H]) => T.time(W, H, 15), [W, H]);
       check(`[${mode}] ${H}p background keyed`, r.frac > 0.97, 'keyed ' + (r.frac * 100).toFixed(1) + '%');
-      check(`[${mode}] ${H}p subject kept`, r.centre[0] > 180 && r.centre[1] < 60, JSON.stringify(r.centre));
+      check(`[${mode}] ${H}p subject kept`, r.center[0] > 180 && r.center[1] < 60, JSON.stringify(r.center));
       console.log(`   [${mode}] ${H}p avg ${ms.toFixed(1)} ms/frame (headless, software rendering)`);
     }
   }
@@ -127,6 +127,69 @@ const check = (name, cond, extra = '') => { console.log((cond ? 'PASS ' : 'FAIL 
   check('banner item created and named', ban.kind === 'banner' && ban.name === 'Eric Example' && ban.b.title === 'Engineer', JSON.stringify({ n: ban.name }));
   check('banner drawn bottom-left', Math.abs(ban.pts[0][0] - 128) > 30 || Math.abs(ban.pts[0][2] - 128) > 30, JSON.stringify(ban.pts));
   check('banner leaves rest of frame', Math.abs(ban.pts[1][0] - 128) < 4, JSON.stringify(ban.pts[1]));
+
+  // 4b. Banner logo (SVG), drawn left of the text, persisted with the banner
+  const wNoLogo = await page.evaluate(() => window.__overlay.state.source.w);
+  check('logo button says Add logo', (await page.textContent('#logo-pick')).trim() === 'Add logo…' && await page.isHidden('#logo-remove'));
+  await page.setInputFiles('#logo-file', A + 'logo.svg');
+  await page.waitForFunction(() => { const s = window.__overlay.state; const it = s.items.find(i => i.id === s.activeId); return it.banner.logo; });
+  const lg = await page.evaluate(async () => {
+    const s = window.__overlay.state; const src = s.source;
+    const x = src.canvas.getContext('2d');
+    // bar style: pad 28 + bar 10 + gap 22 = logo starts at x 60; text block is y 28..136, a 2:1 logo is 216x108
+    const inLogo = Array.from(x.getImageData(150, 80, 1, 1).data);
+    const r = await T.run(1280, 720);
+    return { w: src.w, inLogo, name: document.getElementById('logo-name').textContent, ms: r.ms };
+  });
+  check('logo widens banner', lg.w - wNoLogo > 200, lg.w + ' vs ' + wNoLogo);
+  check('logo drawn in banner', lg.inLogo[2] > 230 && lg.inLogo[0] < 20, JSON.stringify(lg.inLogo));
+  check('logo file name shown + Remove visible', lg.name === 'logo.svg' && !(await page.isHidden('#logo-remove')));
+  // Logo position and size (through the real controls)
+  check('logo position/size rows shown with a logo', !(await page.isHidden('#logo-pos-row')) && !(await page.isHidden('#logo-size-row')));
+  const geo = async () => page.evaluate(() => {
+    const src = window.__overlay.state.source, x = src.canvas.getContext('2d');
+    const blue = (px, py) => { const d = x.getImageData(px, py, 1, 1).data; return d[2] > 230 && d[0] < 20; };
+    return { w: src.w, h: src.h, leftBlue: blue(150, 80), rightBlue: blue(src.w - 36 - 40, Math.round(src.h / 2)), aboveBlue: blue(100, 50), belowAbove: blue(100, 140) };
+  });
+  const gLeft = await geo();
+  await page.selectOption('#logo-pos', 'right');
+  const gRight = await geo();
+  await page.selectOption('#logo-pos', 'above');
+  const gAbove = await geo();
+  await page.selectOption('#logo-pos', 'left');
+  await page.$eval('#logo-size', (el) => { el.value = '150'; el.dispatchEvent(new Event('input', { bubbles: true })); });
+  const gBig = await geo();
+  const sizeOut = await page.textContent('#logo-size-out');
+  await page.$eval('#logo-size', (el) => { el.value = '100'; el.dispatchEvent(new Event('input', { bubbles: true })); });
+  check('logo left of name', gLeft.leftBlue && !gLeft.rightBlue, JSON.stringify(gLeft));
+  check('logo right of name', gRight.rightBlue && !gRight.leftBlue && gRight.w === gLeft.w, JSON.stringify(gRight));
+  check('logo above name (taller banner)', gAbove.aboveBlue && !gAbove.belowAbove && gAbove.h > gLeft.h + 60, JSON.stringify(gAbove));
+  check('logo size 150% grows logo and banner', gBig.h > gLeft.h + 40 && gBig.w > gLeft.w + 100 && sizeOut === '150%', JSON.stringify({ gBig, sizeOut }));
+  check('logo position/size saved on banner', await page.evaluate(() => { const s = window.__overlay.state; const b = s.items.find(i => i.id === s.activeId).banner; return b.logoPos === 'left' && b.logoSize === 100; }));
+  // SVG with only a viewBox (no width/height) and a PNG with transparency also load
+  const more = await page.evaluate(async () => {
+    const o = window.__overlay;
+    await o.setLogo(new File(['<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><circle cx="5" cy="5" r="5" fill="red"/></svg>'], 'vb.svg', { type: 'image/svg+xml' }));
+    const it = o.state.items.find(i => i.id === o.state.activeId); const a = it.banner.logo && it.banner.logo.name;
+    await o.setLogo(new File([await (await fetch('/tests/fixtures/half-red.png')).blob()], 'p.png', { type: 'image/png' }));
+    const b = it.banner.logo && it.banner.logo.name;
+    await o.setLogo(new File(['hello'], 'notes.txt', { type: 'text/plain' }));
+    const c = it.banner.logo && it.banner.logo.name;
+    await o.setLogo(new File(['<svg'], 'broken.svg', { type: 'image/svg+xml' }));
+    const d = it.banner.logo && it.banner.logo.name;
+    return [a, b, c, d];
+  });
+  check('viewBox-only SVG and PNG logos load; bad files are refused and keep the old logo', JSON.stringify(more) === '["vb.svg","p.png","p.png","p.png"]', JSON.stringify(more));
+  await page.setInputFiles('#logo-file', A + 'logo.svg');
+  await page.waitForFunction(() => { const s = window.__overlay.state; return s.items.find(i => i.id === s.activeId).banner.logo.name === 'logo.svg'; });
+  for (const mode of ['webgl', '2d']) {
+    await page.evaluate((m) => window.__overlay.useRenderer(m), mode);
+    for (const [W, H] of [[1280, 720], [1920, 1080]]) {
+      const ms = await page.evaluate(([w, h]) => T.time(w, h, 10), [W, H]);
+      console.log(`   [${mode}] banner+logo ${H}p avg ${ms.toFixed(1)} ms/frame (software GL)`);
+    }
+  }
+  await page.evaluate(() => window.__overlay.useRenderer('webgl'));
   
   // 5. Remove + persistence
   check('library has 4', (await page.$$('.lib-item')).length === 4);
@@ -138,6 +201,15 @@ const check = (name, cond, extra = '') => { console.log((cond ? 'PASS ' : 'FAIL 
   await page.evaluate(() => window.__overlay.restored);
   const after = await page.evaluate(() => ({ n: window.__overlay.state.items.length, active: window.__overlay.state.activeId, kinds: window.__overlay.state.items.map(i => i.kind), src: !!window.__overlay.state.source }));
   check('library persists across reload', after.n === 3 && before.n === 3 && after.active === before.active && after.src, JSON.stringify(after));
+  const kept = await page.evaluate(async () => {
+    const o = window.__overlay, s = o.state, it = s.items.find(i => i.id === s.activeId);
+    const px = Array.from(s.source.canvas.getContext('2d').getImageData(150, 80, 1, 1).data);
+    return { kind: it.kind, logo: it.banner && it.banner.logo, px, w: s.source.w };
+  });
+  check('banner logo persists across reload', kept.kind === 'banner' && kept.logo && kept.logo.name === 'logo.svg' && kept.px[2] > 230, JSON.stringify(kept));
+  await page.click('#logo-remove');
+  const gone = await page.evaluate(() => { const s = window.__overlay.state; const it = s.items.find(i => i.id === s.activeId); return { logo: it.banner.logo || null, w: s.source.w }; });
+  check('remove logo restores plain banner', gone.logo === null && gone.w < kept.w - 200, JSON.stringify(gone));
 
   // 6. Latest pick wins
   await page.evaluate(async () => {
