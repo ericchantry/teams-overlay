@@ -144,6 +144,28 @@ const check = (name, cond, extra = '') => { console.log((cond ? 'PASS ' : 'FAIL 
   check('logo widens banner', lg.w - wNoLogo > 200, lg.w + ' vs ' + wNoLogo);
   check('logo drawn in banner', lg.inLogo[2] > 230 && lg.inLogo[0] < 20, JSON.stringify(lg.inLogo));
   check('logo file name shown + Remove visible', lg.name === 'logo.svg' && !(await page.isHidden('#logo-remove')));
+  // Logo position and size (through the real controls)
+  check('logo position/size rows shown with a logo', !(await page.isHidden('#logo-pos-row')) && !(await page.isHidden('#logo-size-row')));
+  const geo = async () => page.evaluate(() => {
+    const src = window.__overlay.state.source, x = src.canvas.getContext('2d');
+    const blue = (px, py) => { const d = x.getImageData(px, py, 1, 1).data; return d[2] > 230 && d[0] < 20; };
+    return { w: src.w, h: src.h, leftBlue: blue(150, 80), rightBlue: blue(src.w - 36 - 40, Math.round(src.h / 2)), aboveBlue: blue(100, 50), belowAbove: blue(100, 140) };
+  });
+  const gLeft = await geo();
+  await page.selectOption('#logo-pos', 'right');
+  const gRight = await geo();
+  await page.selectOption('#logo-pos', 'above');
+  const gAbove = await geo();
+  await page.selectOption('#logo-pos', 'left');
+  await page.$eval('#logo-size', (el) => { el.value = '150'; el.dispatchEvent(new Event('input', { bubbles: true })); });
+  const gBig = await geo();
+  const sizeOut = await page.textContent('#logo-size-out');
+  await page.$eval('#logo-size', (el) => { el.value = '100'; el.dispatchEvent(new Event('input', { bubbles: true })); });
+  check('logo left of name', gLeft.leftBlue && !gLeft.rightBlue, JSON.stringify(gLeft));
+  check('logo right of name', gRight.rightBlue && !gRight.leftBlue && gRight.w === gLeft.w, JSON.stringify(gRight));
+  check('logo above name (taller banner)', gAbove.aboveBlue && !gAbove.belowAbove && gAbove.h > gLeft.h + 60, JSON.stringify(gAbove));
+  check('logo size 150% grows logo and banner', gBig.h > gLeft.h + 40 && gBig.w > gLeft.w + 100 && sizeOut === '150%', JSON.stringify({ gBig, sizeOut }));
+  check('logo position/size saved on banner', await page.evaluate(() => { const s = window.__overlay.state; const b = s.items.find(i => i.id === s.activeId).banner; return b.logoPos === 'left' && b.logoSize === 100; }));
   // SVG with only a viewBox (no width/height) and a PNG with transparency also load
   const more = await page.evaluate(async () => {
     const o = window.__overlay;

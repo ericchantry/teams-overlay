@@ -77,6 +77,19 @@
             <button id="logo-remove" type="button" class="link" hidden>Remove</button>
           </div>
         </div>
+        <div class="row" id="logo-pos-row" hidden>
+          <label for="logo-pos">Logo position</label>
+          <select id="logo-pos">
+            <option value="left">Left of name</option>
+            <option value="right">Right of name</option>
+            <option value="above">Above name</option>
+          </select>
+        </div>
+        <div class="row" id="logo-size-row" hidden>
+          <label for="logo-size">Logo size</label>
+          <input id="logo-size" type="range" min="50" max="150" step="5" title="100% matches the height of your name and title">
+          <output id="logo-size-out"></output>
+        </div>
       </div>
 
       <div class="row">

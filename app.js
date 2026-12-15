@@ -53,7 +53,7 @@
     smoothness: 10,       // %
   };
   const BANNER_SETTINGS = { ...DEFAULT_SETTINGS, fit: 'bl', size: 45, margin: 4 };
-  const DEFAULT_BANNER = { name: '', title: '', style: 'bar', color: '#5b5fc7' };
+  const DEFAULT_BANNER = { name: '', title: '', style: 'bar', color: '#5b5fc7', logoPos: 'left', logoSize: 100 };
 
   const state = {
     inTeams: false,
@@ -228,9 +228,11 @@
     ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r);
     ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath();
   }
-  // The logo sits to the left of the text, as tall as the text block, keeping its shape.
-  // Very wide logos are capped at LOGO_MAX_ASPECT times their height.
-  const LOGO_MAX_ASPECT = 3, LOGO_GAP = 22;
+  // Logo placement inside the banner. Its size follows the banner: at 100% a logo beside the name
+  // is exactly as tall as the name and title together (above the name: as tall as the name line),
+  // and it keeps its shape. Very wide logos are capped at LOGO_MAX_ASPECT times their height.
+  const LOGO_MAX_ASPECT = 3, LOGO_MAX_ASPECT_ABOVE = 5, LOGO_GAP = 22, LOGO_GAP_ABOVE = 14;
+  const LOGO_POSITIONS = ['left', 'right', 'above'];
   function renderBanner(b, logo) {
     const name = (b.name || '').trim() || 'Your name';
     const title = (b.title || '').trim();
@@ -240,14 +242,26 @@
     m.font = titleFont; const tw = title ? m.measureText(title).width : 0;
     const pad = b.style === 'text' ? 12 : 28, bar = b.style === 'bar' || b.style === 'light' ? 10 : 0, gap = bar ? 22 : 0;
     const textW = Math.max(nw, tw), textH = 64 + (title ? 44 : 0);
+    const pos = LOGO_POSITIONS.includes(b.logoPos) ? b.logoPos : 'left';
+    const scale = Math.min(150, Math.max(50, +b.logoSize || 100)) / 100;
     let lw = 0, lh = 0;
     if (logo) {
-      lh = textH; lw = lh * logo.w / logo.h;
-      if (lw > lh * LOGO_MAX_ASPECT) { lw = lh * LOGO_MAX_ASPECT; lh = lw * logo.h / logo.w; }
+      const above = pos === 'above', cap = above ? LOGO_MAX_ASPECT_ABOVE : LOGO_MAX_ASPECT;
+      lh = (above ? 64 : textH) * scale; lw = lh * logo.w / logo.h;
+      if (lw > lh * cap) { lw = lh * cap; lh = lw * logo.h / logo.w; }
     }
-    const logoSpace = logo ? Math.ceil(lw) + LOGO_GAP : 0;
-    const w = Math.ceil(pad + bar + gap + logoSpace + textW + pad + 8);
-    const h = Math.ceil(pad + textH + pad);
+    // Content box (inside padding and color bar) holding the logo and the text block.
+    let cw = textW, ch = textH, lx = 0, ly = 0, txo = 0, tyo = 0;
+    if (logo && pos === 'above') {
+      cw = Math.max(textW, lw); ch = lh + LOGO_GAP_ABOVE + textH; tyo = lh + LOGO_GAP_ABOVE;
+    } else if (logo) {
+      cw = lw + LOGO_GAP + textW; ch = Math.max(lh, textH);
+      ly = (ch - lh) / 2; tyo = (ch - textH) / 2;
+      if (pos === 'left') txo = lw + LOGO_GAP; else lx = textW + LOGO_GAP;
+    }
+    const x0 = pad + bar + gap;
+    const w = Math.ceil(x0 + cw + pad + 8);
+    const h = Math.ceil(pad + ch + pad);
     const c = document.createElement('canvas');
     c.width = w; c.height = h;
     const ctx = c.getContext('2d');
@@ -269,13 +283,13 @@
       ctx.save();
       if (b.style !== 'text') { ctx.shadowColor = 'transparent'; }
       ctx.imageSmoothingQuality = 'high';
-      ctx.drawImage(logo.canvas, pad + bar + gap, pad + (textH - lh) / 2, lw, lh);
+      ctx.drawImage(logo.canvas, x0 + lx, pad + ly, lw, lh);
       ctx.restore();
     }
-    const tx = pad + bar + gap + logoSpace;
+    const tx = x0 + txo, ty = pad + tyo;
     ctx.textBaseline = 'top';
-    ctx.font = nameFont; ctx.fillStyle = fg; ctx.fillText(name, tx, pad - 2);
-    if (title) { ctx.font = titleFont; ctx.fillStyle = sub; ctx.fillText(title, tx, pad + 64); }
+    ctx.font = nameFont; ctx.fillStyle = fg; ctx.fillText(name, tx, ty - 2);
+    if (title) { ctx.font = titleFont; ctx.fillStyle = sub; ctx.fillText(title, tx, ty + 64); }
     return { kind: 'banner', canvas: c, w, h, byHeight: true, rev: Math.random() };
   }
 
@@ -1126,6 +1140,10 @@ void main() {
       setVal($('banner-style'), b.style); setVal($('banner-color'), b.color);
       $('logo-name').textContent = b.logo ? b.logo.name : 'None';
       $('logo-remove').hidden = !b.logo;
+      $('logo-pos-row').hidden = $('logo-size-row').hidden = !b.logo;
+      setVal($('logo-pos'), b.logoPos || 'left');
+      const ls = b.logoSize || 100;
+      setVal($('logo-size'), ls); $('logo-size-out').textContent = ls + '%';
       $('logo-pick').textContent = b.logo ? 'Change…' : 'Add logo…';
     }
     setVal($('fit'), s.fit);
@@ -1323,6 +1341,8 @@ void main() {
     b.title = $('banner-title').value;
     b.style = $('banner-style').value;
     b.color = $('banner-color').value;
+    b.logoPos = $('logo-pos').value;
+    b.logoSize = +$('logo-size').value;
     if (item.name === 'Name banner' || item.name === item.autoName) { item.autoName = b.name.trim() || 'Name banner'; item.name = item.autoName; }
     redrawBanner(item);
   }
@@ -1378,7 +1398,7 @@ void main() {
     for (const id of ['fit', 'size', 'margin', 'opacity', 'chroma', 'key-color', 'similarity', 'smoothness']) {
       $(id).addEventListener('input', settingChanged);
     }
-    for (const id of ['banner-name', 'banner-title', 'banner-style', 'banner-color']) {
+    for (const id of ['banner-name', 'banner-title', 'banner-style', 'banner-color', 'logo-pos', 'logo-size']) {
       $(id).addEventListener('input', bannerChanged);
     }
     $('item-name').addEventListener('input', () => {

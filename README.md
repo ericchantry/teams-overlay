@@ -15,7 +15,7 @@ The app has two parts, both in this repo:
 - Two filters in Teams: **Overlay test** (a test frame) and **My overlay** (your own overlay), plus a **Turn off** button.
 - **Overlay library:** keep several overlays and switch with one click. Add files with the picker or by dropping them on the panel.
 - Overlay a PNG, GIF, animated WebP/APNG, JPEG, MP4, WebM or MOV file. Videos loop silently.
-- **Name banner:** type your name and title and get a lower-third banner in one of four styles, no image needed. You can add a logo (PNG, JPG, WebP or SVG) that shows to the left of your name.
+- **Name banner:** type your name and title and get a lower-third banner in one of four styles, no image needed. You can add a logo (PNG, JPG, WebP or SVG) and choose whether it sits left of, right of or above your name, and how big it is.
 - Placement: stretch, fit inside, fill and crop, or a corner or edge (top/bottom left, center, right) with size and margin sliders.
 - Opacity control.
 - Green-screen removal: the key color is detected automatically when you add a video, you can click the screen color in a preview to pick it, and similarity and edge softness are adjustable.
