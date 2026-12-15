@@ -5,27 +5,68 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Webcam Overlay</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%235b5fc7'/%3E%3Crect x='6' y='10' width='20' height='13' rx='3' fill='none' stroke='white' stroke-width='2'/%3E%3Ccircle cx='16' cy='16.5' r='3.5' fill='none' stroke='white' stroke-width='2'/%3E%3C/svg%3E">
-  <link rel="stylesheet" href="style.css">
+  <!-- Bump ?v= together with APP_VERSION in app.js so Teams and GitHub Pages caches pick up new code. -->
+  <link rel="stylesheet" href="style.css?v=1.1.0">
 </head>
 <body>
   <main>
     <header>
       <h1>Webcam Overlay</h1>
-      <p class="sub">Adds a picture, GIF or green-screen video on top of your camera.</p>
+      <p id="status-line" class="status-line" role="status" aria-live="polite">Starting…</p>
     </header>
 
     <section class="effects" aria-label="Effect">
-      <button id="btn-test" type="button">Test frame</button>
-      <button id="btn-custom" type="button">My overlay</button>
+      <button id="btn-test" type="button" aria-pressed="false">Test frame</button>
+      <button id="btn-custom" type="button" aria-pressed="false">My overlay</button>
+      <button id="btn-off" type="button" class="off" aria-pressed="false">Turn off</button>
+    </section>
+    <p id="pending" class="pending" hidden>Selected. Press <strong>Apply</strong> in Teams to switch.</p>
+
+    <section class="card" aria-labelledby="lib-title">
+      <div class="card-head">
+        <h2 id="lib-title">Overlays</h2>
+        <span class="hint">Click one to use it</span>
+      </div>
+      <ul id="library" class="library" aria-label="Saved overlays"></ul>
+      <div class="add-row">
+        <label class="file">
+          <input id="file" type="file" multiple accept="image/png,image/gif,image/webp,image/jpeg,image/apng,video/mp4,video/webm,video/quicktime,.png,.gif,.webp,.jpg,.jpeg,.apng,.mp4,.webm,.mov,.m4v">
+          <span class="file-btn">Add file…</span>
+        </label>
+        <button id="add-banner" type="button">Add name banner</button>
+      </div>
+      <p class="hint">Or drop files on this panel. PNG with transparency works best. Videos loop silently.</p>
     </section>
 
-    <section class="card">
-      <label class="file">
-        <input id="file" type="file" accept="image/png,image/gif,image/webp,image/jpeg,video/mp4,video/webm,video/quicktime">
-        <span class="file-btn">Choose file…</span>
-        <span id="file-name" class="file-name">No file chosen</span>
-      </label>
-      <p class="hint">PNG with transparency works best for frames. Videos loop silently.</p>
+    <section id="editor" class="card" aria-labelledby="editor-title" hidden>
+      <div class="card-head">
+        <h2 id="editor-title">Settings</h2>
+        <input id="item-name" class="item-name" type="text" aria-label="Overlay name" maxlength="60">
+      </div>
+
+      <div id="banner-opts" class="group">
+        <div class="row">
+          <label for="banner-name">Name</label>
+          <input id="banner-name" type="text" maxlength="60" placeholder="Your name">
+        </div>
+        <div class="row">
+          <label for="banner-title">Title</label>
+          <input id="banner-title" type="text" maxlength="80" placeholder="Job title or pronouns">
+        </div>
+        <div class="row">
+          <label for="banner-style">Style</label>
+          <select id="banner-style">
+            <option value="bar">Dark with colour bar</option>
+            <option value="solid">Solid colour</option>
+            <option value="light">Light card</option>
+            <option value="text">Text only</option>
+          </select>
+        </div>
+        <div class="row">
+          <label for="banner-color">Colour</label>
+          <input id="banner-color" type="color">
+        </div>
+      </div>
 
       <div class="row">
         <label for="fit">Placement</label>
@@ -33,10 +74,12 @@
           <option value="fill">Stretch to fill</option>
           <option value="contain">Fit inside</option>
           <option value="cover">Fill and crop</option>
-          <option value="br">Bottom right</option>
-          <option value="bl">Bottom left</option>
-          <option value="tr">Top right</option>
           <option value="tl">Top left</option>
+          <option value="tc">Top centre</option>
+          <option value="tr">Top right</option>
+          <option value="bl">Bottom left</option>
+          <option value="bc">Bottom centre</option>
+          <option value="br">Bottom right</option>
         </select>
       </div>
       <div class="row" id="size-row">
@@ -44,30 +87,43 @@
         <input id="size" type="range" min="5" max="100" step="1">
         <output id="size-out"></output>
       </div>
+      <div class="row" id="margin-row">
+        <label for="margin">Margin</label>
+        <input id="margin" type="range" min="0" max="15" step="0.5">
+        <output id="margin-out"></output>
+      </div>
       <div class="row">
         <label for="opacity">Opacity</label>
         <input id="opacity" type="range" min="0" max="100" step="1">
         <output id="opacity-out"></output>
       </div>
 
-      <label class="check"><input id="chroma" type="checkbox"> Remove green screen</label>
-      <div id="chroma-opts">
-        <div class="row">
-          <label for="key-color">Key color</label>
-          <input id="key-color" type="color">
-        </div>
-        <div class="row">
-          <label for="similarity">Similarity</label>
-          <input id="similarity" type="range" min="0" max="100" step="1">
-          <output id="similarity-out"></output>
-        </div>
-        <div class="row">
-          <label for="smoothness">Edge softness</label>
-          <input id="smoothness" type="range" min="0" max="50" step="1">
-          <output id="smoothness-out"></output>
+      <div id="chroma-group" class="group">
+        <label class="check"><input id="chroma" type="checkbox"> Remove green screen</label>
+        <div id="chroma-opts" class="group">
+          <div class="key-pick">
+            <canvas id="source-view" width="160" height="90" title="Click the background colour to use it as the key colour" aria-label="Overlay preview. Click a colour to remove it."></canvas>
+            <div class="key-side">
+              <p class="hint">Click the screen colour in the picture, or:</p>
+              <div class="key-buttons">
+                <input id="key-color" type="color" aria-label="Key colour">
+                <button id="auto-key" type="button">Auto</button>
+              </div>
+            </div>
+          </div>
+          <div class="row">
+            <label for="similarity">Similarity</label>
+            <input id="similarity" type="range" min="0" max="100" step="1">
+            <output id="similarity-out"></output>
+          </div>
+          <div class="row">
+            <label for="smoothness">Edge softness</label>
+            <input id="smoothness" type="range" min="0" max="50" step="1">
+            <output id="smoothness-out"></output>
+          </div>
         </div>
       </div>
-      <button id="reset" type="button" class="link">Reset settings</button>
+      <button id="reset" type="button" class="link">Reset these settings</button>
     </section>
 
     <p class="note">Your own preview in Teams is mirrored, so text in an overlay looks backwards to you. Everyone else sees it the right way round.</p>
@@ -77,13 +133,16 @@
       <canvas id="preview" hidden></canvas>
     </section>
 
-    <details open>
-      <summary>Status</summary>
+    <details id="details">
+      <summary>Status and diagnostics</summary>
+      <dl id="diag" class="diag"></dl>
       <p id="stats" class="stats">Starting…</p>
+      <button id="copy-diag" type="button" class="link">Copy diagnostics</button>
       <pre id="log" class="log"></pre>
     </details>
   </main>
-  <script src="MicrosoftTeams.min.js"></script>
-  <script src="app.js"></script>
+  <div id="drop-hint" class="drop-hint" hidden>Drop to add overlay</div>
+  <script src="MicrosoftTeams.min.js?v=2.60.0"></script>
+  <script src="app.js?v=1.1.0"></script>
 </body>
 </html>
