@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Get Webcam Overlay for Microsoft Teams</title>
+  <meta name="description" content="Download the Webcam Overlay app for Microsoft Teams and install it in a few steps.">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%235b5fc7'/%3E%3Crect x='6' y='10' width='20' height='13' rx='3' fill='none' stroke='white' stroke-width='2'/%3E%3Ccircle cx='16' cy='16.5' r='3.5' fill='none' stroke='white' stroke-width='2'/%3E%3C/svg%3E">
+  <style>
+    :root {
+      --bg: #f5f5f5; --card: #ffffff; --text: #242424; --muted: #616161;
+      --line: #e0e0e0; --accent: #5b5fc7; --accent-text: #ffffff; --soft: #ebebf8;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #1f1f1f; --card: #292929; --text: #ffffff; --muted: #adadad;
+        --line: #3d3d3d; --accent: #7f85f5; --accent-text: #1f1f1f; --soft: #2f3052;
+      }
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.55 "Segoe UI", system-ui, -apple-system, sans-serif; }
+    main { max-width: 720px; margin: 0 auto; padding: 32px 20px 48px; display: grid; gap: 20px; }
+    h1 { font-size: 28px; line-height: 1.2; margin: 0; }
+    h2 { font-size: 19px; margin: 0 0 8px; }
+    p { margin: 0 0 10px; }
+    p:last-child { margin-bottom: 0; }
+    a { color: var(--accent); }
+    .lead { color: var(--muted); font-size: 17px; margin-top: 6px; }
+    .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 20px; }
+    .get { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px; }
+    .button {
+      display: inline-block; background: var(--accent); color: var(--accent-text); text-decoration: none;
+      font-weight: 600; padding: 12px 22px; border-radius: 8px; font-size: 17px;
+    }
+    .button:focus-visible { outline: 3px solid var(--text); outline-offset: 2px; }
+    .meta { color: var(--muted); font-size: 14px; }
+    ol.steps { margin: 0; padding: 0; list-style: none; counter-reset: step; display: grid; gap: 16px; }
+    ol.steps > li { counter-increment: step; display: grid; grid-template-columns: 32px 1fr; gap: 12px; }
+    ol.steps > li::before {
+      content: counter(step); width: 32px; height: 32px; border-radius: 50%; background: var(--accent); color: var(--accent-text);
+      display: grid; place-items: center; font-weight: 700;
+    }
+    ol.steps h3 { font-size: 16px; margin: 4px 0 4px; }
+    .path { background: var(--soft); border-radius: 6px; padding: 1px 6px; font-weight: 600; white-space: nowrap; }
+    ul { margin: 6px 0 10px; padding-left: 20px; }
+    li { margin: 2px 0; }
+    dt { font-weight: 600; margin-top: 12px; }
+    dt:first-child { margin-top: 0; }
+    dd { margin: 2px 0 0; color: var(--muted); }
+    footer { color: var(--muted); font-size: 14px; }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <h1>Webcam Overlay for Microsoft Teams</h1>
+      <p class="lead">Put a picture, GIF, green-screen video or a name banner over your camera in Teams meetings. Your files stay on your computer.</p>
+    </header>
+
+    <section class="card get" aria-label="Download">
+      <a class="button" href="webcam-overlay-teams-app.zip" download>Download the Teams app</a>
+      <span class="meta">Version <span id="package-version">1.0.1</span> &middot; zip file, about 9 KB</span>
+    </section>
+
+    <section class="card" aria-labelledby="before">
+      <h2 id="before">Before you start</h2>
+      <ul>
+        <li>You need the Teams desktop app or Teams on the web, signed in with a work or school account.</li>
+        <li>Your organization has to allow uploading custom apps. If you don't see <strong>Upload a custom app</strong> in step 2, ask your IT team to turn it on for you (<a href="https://learn.microsoft.com/en-us/microsoftteams/teams-custom-app-policies-and-settings">Microsoft's guide for admins</a>).</li>
+      </ul>
+    </section>
+
+    <section class="card" aria-labelledby="install">
+      <h2 id="install">Install it</h2>
+      <ol class="steps">
+        <li>
+          <div>
+            <h3>Download the app</h3>
+            <p>Select <strong>Download the Teams app</strong> above. Keep the file zipped; Teams needs the .zip itself.</p>
+          </div>
+        </li>
+        <li>
+          <div>
+            <h3>Upload it to Teams</h3>
+            <p>In Teams, select <span class="path">Apps</span> on the left, then <span class="path">Manage your apps</span> &gt; <span class="path">Upload an app</span> &gt; <span class="path">Upload a custom app</span>.</p>
+            <p>Pick <strong>webcam-overlay-teams-app.zip</strong> from your Downloads folder, then select <strong>Add</strong>.</p>
+          </div>
+        </li>
+        <li>
+          <div>
+            <h3>Pick the filter in a meeting</h3>
+            <p><strong>Before you join:</strong> turn your camera on, select <span class="path">Effects and avatars</span>, then <span class="path">More video effects</span>.</p>
+            <p><strong>Already in the meeting:</strong> select the arrow next to <span class="path">Camera</span>, then <span class="path">More video effects and settings</span>.</p>
+            <p>Find the Webcam Overlay filters, <strong>My overlay</strong> and <strong>Overlay test</strong>, among the filters. The first time, Teams may ask you to add the app to the meeting; say yes.</p>
+          </div>
+        </li>
+        <li>
+          <div>
+            <h3>Add your overlay</h3>
+            <p>Select <strong>My overlay</strong>. In the panel that opens, select <strong>Add file…</strong> to use a PNG, GIF or video, or <strong>Add name banner</strong> to type your name and title. Adjust placement, size and opacity, then select <strong>Apply</strong> in Teams.</p>
+            <p>Not sure it's working? Pick <strong>Overlay test</strong> first. It draws a test frame over your camera.</p>
+          </div>
+        </li>
+      </ol>
+    </section>
+
+    <section class="card" aria-labelledby="help">
+      <h2 id="help">If something doesn't look right</h2>
+      <dl>
+        <dt>There's no "Upload a custom app" option</dt>
+        <dd>Your organization blocks custom apps. Only your IT team can change that.</dd>
+        <dt>The filters don't show up in the meeting</dt>
+        <dd>Fully quit Teams (right-click its icon in the taskbar tray and choose Quit), open it again and check once more. If they're still missing, turn on Public developer preview in Teams (<a href="https://learn.microsoft.com/en-us/microsoftteams/platform/resources/dev-preview/developer-preview-intro">how to</a>), because Teams treats video filter apps as a preview feature.</dd>
+        <dt>The filter tile shows a broken image</dt>
+        <dd>That's a Teams display quirk with filters from uploaded apps. Select the tile anyway; the filter works.</dd>
+        <dt>Text in my overlay is backwards</dt>
+        <dd>Only in your own preview, which Teams mirrors. Everyone else in the meeting sees it the right way round.</dd>
+        <dt>Getting a newer version</dt>
+        <dd>Download the zip from this page again and upload it the same way. If Teams offers <strong>Update</strong> or <strong>Replace</strong>, choose it.</dd>
+      </dl>
+    </section>
+
+    <footer>
+      <p>Want to try it before installing? <a href="../">Open the overlay page</a> in your browser and select <strong>Preview in this browser</strong>.</p>
+      <p><a href="../privacy.html">Privacy and terms</a> &middot; <a href="https://github.com/ericchantry/teams-overlay">Source on GitHub</a></p>
+    </footer>
+  </main>
+</body>
+</html>

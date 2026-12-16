@@ -3,6 +3,8 @@
 A Teams video-filter app that puts a PNG, GIF or green-screen video over your outgoing camera.
 Overlay files you choose stay on your computer; nothing is uploaded.
 
+**Get it:** send people to https://ericchantry.github.io/teams-overlay/download/ to download the Teams app and follow the install steps.
+
 The app has two parts, both in this repo:
 
 | Part | Where | What it is |
@@ -44,13 +46,15 @@ If you host it somewhere else, update these fields in `teams-app/manifest.json` 
 ./scripts/build-teams-package.sh
 ```
 
-This writes `dist/webcam-overlay-teams-app.zip`. The manifest and images must be at the top level of the zip, not inside a folder. To do it by hand, select the five files inside `teams-app/` and zip them directly.
+This writes `dist/webcam-overlay-teams-app.zip` and copies it to `download/webcam-overlay-teams-app.zip`, which the [download page](https://ericchantry.github.io/teams-overlay/download/) serves. Commit the copy in `download/` whenever `teams-app/` changes, and update the version shown in `download/index.html` (`id="package-version"`) to match the manifest. `tests/teams-package.test.js` fails if either is out of date. The manifest and images must be at the top level of the zip, not inside a folder. To do it by hand, select the five files inside `teams-app/` and zip them directly.
 
 When you change the manifest or any image in `teams-app/`, bump `version` (for example `1.0.1` to `1.0.2`) so Teams picks up the update.
 
 Filter thumbnails are 74x42 RGBA PNGs, the same size and format as Microsoft's [teams-videoapp-sample](https://github.com/microsoft/teams-videoapp-sample/tree/main/manifest). `tests/teams-package.test.js` checks this.
 
 ## Installing in Teams
+
+The [download page](https://ericchantry.github.io/teams-overlay/download/) has the same steps written for people who aren't developers.
 
 1. Make sure your Teams account is allowed to upload custom apps. In a work or school tenant an admin may need to allow it ([Manage custom app policies](https://learn.microsoft.com/en-us/microsoftteams/upload-custom-apps)).
 2. Video filter apps use the developer preview manifest, so you may need to turn on [Public developer preview](https://learn.microsoft.com/en-us/microsoftteams/platform/resources/dev-preview/developer-preview-intro) in Teams.
