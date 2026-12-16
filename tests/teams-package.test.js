@@ -46,6 +46,42 @@ const outline = pngInfo(fs.readFileSync(path.join(dir, manifest.icons.outline)))
 check('color icon is 192x192', color && color.w === 192 && color.h === 192);
 check('outline icon is 32x32 with alpha', outline && outline.w === 32 && outline.h === 32 && (outline.colorType === 6 || outline.chunks.includes('tRNS')));
 
+// The download page serves download/webcam-overlay-teams-app.zip. It must hold exactly
+// what teams-app/ holds now (rebuild with scripts/build-teams-package.sh), and the
+// version shown on the page must match the manifest.
+function readZip(buf) {
+  const out = {};
+  let e = buf.length - 22;
+  while (e >= 0 && buf.readUInt32LE(e) !== 0x06054b50) e--;
+  if (e < 0) return null;
+  let p = buf.readUInt32LE(e + 16);
+  for (let n = buf.readUInt16LE(e + 10); n > 0; n--) {
+    const method = buf.readUInt16LE(p + 10), size = buf.readUInt32LE(p + 20);
+    const nameLen = buf.readUInt16LE(p + 28), extraLen = buf.readUInt16LE(p + 30), commentLen = buf.readUInt16LE(p + 32);
+    const local = buf.readUInt32LE(p + 42), name = buf.slice(p + 46, p + 46 + nameLen).toString('utf8');
+    const start = local + 30 + buf.readUInt16LE(local + 26) + buf.readUInt16LE(local + 28);
+    const raw = buf.slice(start, start + size);
+    out[name] = method === 8 ? zlib.inflateRawSync(raw) : raw;
+    p += 46 + nameLen + extraLen + commentLen;
+  }
+  return out;
+}
+const dlZipPath = path.join(root, 'download', 'webcam-overlay-teams-app.zip');
+const dlZip = fs.existsSync(dlZipPath) ? readZip(fs.readFileSync(dlZipPath)) : null;
+check('download/webcam-overlay-teams-app.zip exists and is a zip', !!dlZip);
+if (dlZip) {
+  const want = ['manifest.json', ...files].sort();
+  check('download zip holds exactly the package files at its top level', JSON.stringify(Object.keys(dlZip).sort()) === JSON.stringify(want), Object.keys(dlZip).join(','));
+  for (const f of want) {
+    check(`download zip ${f} matches teams-app/ (rebuild if not)`, !!dlZip[f] && dlZip[f].equals(fs.readFileSync(path.join(dir, f))));
+  }
+}
+check('build script copies the zip to download/', build.includes('download/webcam-overlay-teams-app.zip'));
+const dlPage = fs.readFileSync(path.join(root, 'download', 'index.html'), 'utf8');
+const shown = (dlPage.match(/id="package-version">([^<]+)</) || [])[1];
+check('download page shows the manifest version', shown === manifest.version, `page=${shown} manifest=${manifest.version}`);
+check('download page links the zip', dlPage.includes('href="webcam-overlay-teams-app.zip"'));
+
 (async () => {
   const browser = await chromium.launch();
   const page = await browser.newPage();
