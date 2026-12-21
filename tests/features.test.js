@@ -179,7 +179,28 @@ const near = (a, b, tol = 4) => Math.abs(a - b) <= tol;
   await open();
   check('last edit saved when the panel closes at once', await page.evaluate(() => T.active().settings.opacity === 42));
 
-  // 10. Browser preview starts and stops
+  // 10. A looping video never blinks out, even while the browser jumps back to its start
+  await page.setInputFiles('#file', A + 'greenscreen.webm');
+  await page.waitForFunction(() => T.active().name === 'greenscreen' && window.__overlay.state.sourceFor === T.active().id);
+  const loop = await page.evaluate(async () => {
+    window.__overlay.useRenderer('2d');
+    const el = window.__overlay.state.source.el;
+    let loops = 0, gaps = 0, missed = 0, last = 0;
+    const end = performance.now() + 15000;
+    while (performance.now() < end && (loops < 5 || !gaps)) {
+      if (el.currentTime < last) loops++;
+      last = el.currentTime;
+      if (el.readyState < 2) gaps++;
+      const [p] = await T.frame([[160, 90]], 320, 180);
+      if (near128(p)) missed++;
+      await new Promise((r) => setTimeout(r, 5));
+    }
+    function near128(p) { return p.every((v) => Math.abs(v - 128) < 6); }
+    return { loops, gaps, missed };
+  });
+  check('looping video never blinks out', loop.loops >= 5 && loop.missed === 0, JSON.stringify(loop));
+
+  // 11. Browser preview starts and stops
   await page.click('#btn-preview');
   await page.waitForFunction(() => document.getElementById('btn-preview').textContent === 'Stop preview');
   await page.waitForFunction(() => window.__overlay.state.fps > 0);

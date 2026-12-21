@@ -163,7 +163,17 @@
     saveTimer = setTimeout(saveLibraryNow, 300);
   }
   // Teams can close the panel at any moment, so don't leave an edit waiting for the timer.
-  function flushSave() { if (saveTimer) saveLibraryNow(); }
+  // An IndexedDB write may not finish while the page closes. localStorage is written on the spot,
+  // so it holds the edit until IndexedDB has it (see loadLibrary).
+  const UNSAVED = 'teams-overlay-unsaved';
+  function flushSave() {
+    if (!saveTimer) return;
+    try { localStorage.setItem(UNSAVED, JSON.stringify({ items: state.items, active: state.activeId })); } catch { /* blocked or full */ }
+    saveLibraryNow();
+  }
+  function takeUnsaved() {
+    try { const u = JSON.parse(localStorage.getItem(UNSAVED)); return u && Array.isArray(u.items) ? u : null; } catch { return null; }
+  }
   window.addEventListener('pagehide', flushSave);
   document.addEventListener('visibilitychange', () => { if (document.hidden) flushSave(); });
   function saveLibraryNow() {
@@ -172,7 +182,7 @@
     return Promise.all([
       dbSet('items', state.items.map((i) => ({ ...i }))),
       dbSet('active', state.activeId),
-    ]);
+    ]).then((ok) => { if (ok.every(Boolean)) try { localStorage.removeItem(UNSAVED); } catch { /* blocked */ } });
   }
 
   // ---------- file types ------------------------------------------------------
@@ -592,6 +602,8 @@
   async function loadLibrary() {
     let items = await dbGet('items');
     let active = await dbGet('active');
+    const unsaved = takeUnsaved();
+    if (unsaved) { items = unsaved.items; active = unsaved.active; saveLibrarySoon(); }
     if (!Array.isArray(items)) {
       items = [];
       // Migrate the single saved file from version 1.0.
@@ -628,10 +640,33 @@
     }
     if (s.kind === 'video') {
       const el = s.el;
-      if (el.readyState < 2 || !el.videoWidth) return null;
+      // A video has no picture for a moment each time it loops. Show the last one, or the overlay blinks.
+      if (!hasPicture(s)) return s.held ? { img: s.held, w: s.held.width, h: s.held.height, key: 'h' + s.heldT } : null;
+      holdVideoFrame(s);
       return { img: el, w: el.videoWidth, h: el.videoHeight, key: 'v' + el.currentTime };
     }
     return null;
+  }
+
+  // Just after a loop a video can say it is ready before it has a picture to draw. Making a
+  // VideoFrame from it (a reference, not a copy) fails in that case.
+  function hasPicture(s) {
+    const el = s.el;
+    if (el.readyState < 2 || el.seeking || !el.videoWidth) return false;
+    if (!s.held || el.currentTime > 0.5) return true;
+    try { new VideoFrame(el).close(); return true; } catch { return false; }
+  }
+
+  // Keeps a copy of a recent picture. Copying every frame would be wasteful, so it is once a
+  // second, and every new frame just before the end so that the loop looks seamless.
+  function holdVideoFrame(s) {
+    const el = s.el, t = el.currentTime, now = performance.now();
+    if (s.held && (t === s.heldT || (now - s.heldAt < 1000 && el.duration - t > 0.25))) return;
+    if (!s.held) s.held = new OffscreenCanvas(el.videoWidth, el.videoHeight);
+    const ctx = s.held.getContext('2d');
+    ctx.clearRect(0, 0, s.held.width, s.held.height);
+    ctx.drawImage(el, 0, 0, s.held.width, s.held.height);
+    s.heldT = t; s.heldAt = now;
   }
 
   // Keeps the hidden overlay video moving even if the browser pauses or throttles it.
