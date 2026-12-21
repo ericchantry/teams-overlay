@@ -7,7 +7,7 @@
   'use strict';
 
   // Bump together with the ?v= query strings in index.html.
-  const APP_VERSION = '1.2.0';
+  const APP_VERSION = '1.3.0';
 
   // Must match the filter ids in the Teams app manifest.
   const TEST_ID = '90d94a25-889f-47f8-89cd-cc1b2dc91862';
@@ -41,9 +41,26 @@
   window.addEventListener('error', (e) => log('JS error:', e.message));
   window.addEventListener('unhandledrejection', (e) => log('Promise error:', (e.reason && e.reason.message) || e.reason));
 
+  // Short messages the person needs to see. The log is hidden inside "Status and diagnostics".
+  let noticeTimer = 0;
+  function hideNotice() { clearTimeout(noticeTimer); $('notice').hidden = true; }
+  function notice(text, { action, onAction, ms = 7000 } = {}) {
+    log(text);
+    $('notice-text').textContent = text;
+    const btn = $('notice-action');
+    btn.hidden = !action;
+    btn.textContent = action || '';
+    btn.onclick = action ? () => { hideNotice(); onAction(); } : null;
+    $('notice').hidden = false;
+    clearTimeout(noticeTimer);
+    noticeTimer = setTimeout(hideNotice, ms);
+  }
+  const reason = (e) => (e && e.message) || String(e);
+
   // ---------- state ---------------------------------------------------------
   const DEFAULT_SETTINGS = {
-    fit: 'fill',          // fill | contain | cover | tl | tc | tr | bl | bc | br
+    fit: 'fill',          // fill | contain | cover | tl | tc | tr | bl | bc | br | free
+    x: 50, y: 50,         // % of the free space, 'free' (dragged) placement only
     size: 30,             // % of frame width (banners: text size)
     margin: 3,            // % of frame width, corner and edge modes only
     opacity: 100,         // %
@@ -63,7 +80,9 @@
     pending: null,        // effect id (or 'off') chosen here but not yet applied by Teams
     items: [],            // the overlay library (metadata only; blobs live in IndexedDB)
     activeId: null,
-    source: null,         // decoded overlay for the active item
+    source: null,         // decoded overlay
+    sourceFor: null,      // id of the item that source belongs to (the previous item while a new one loads)
+    companion: null,      // { id, src }: the name banner drawn on top of a file overlay
     sourceSerial: 0,      // bumped whenever the decoded source object changes
     version: 0,           // bumped whenever source or settings change
     frame: { path: '—', w: 0, h: 0, first: null, errors: 0 },
@@ -72,6 +91,7 @@
   const bump = () => { state.version++; };
   const isActive = () => state.selected === TEST_ID || state.selected === CUSTOM_ID;
   const activeItem = () => state.items.find((i) => i.id === state.activeId) || null;
+  const itemById = (id) => (id && state.items.find((i) => i.id === id)) || null;
   const newId = () => (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2));
 
   // ---------- storage (IndexedDB, best effort, one shared connection) ----------
@@ -99,29 +119,70 @@
     return new Promise((resolve, reject) => {
       const tx = conn.transaction(STORE, mode);
       const req = fn(tx.objectStore(STORE));
+      if (mode === 'readwrite' && tx.commit) tx.commit(); // don't wait a turn: the page may be closing
       tx.oncomplete = () => resolve(req && req.result);
       tx.onerror = () => reject(tx.error);
       tx.onabort = () => reject(tx.error);
     });
   }
   async function dbSet(key, value) {
-    try { await dbOp('readwrite', (s) => s.put(value, key)); }
-    catch (e) { logOnce(new Error('Could not save to storage (it may be blocked here): ' + ((e && e.message) || e))); }
+    try { await dbOp('readwrite', (s) => s.put(value, key)); return true; }
+    catch (e) { logOnce(new Error('Could not save to storage (it may be blocked here): ' + reason(e))); return false; }
   }
   async function dbDel(key) { try { await dbOp('readwrite', (s) => s.delete(key)); } catch { /* ignore */ } }
   async function dbGet(key) { try { return await dbOp('readonly', (s) => s.get(key)); } catch { return undefined; } }
+
+  // Overlay and logo files. If storage is full or blocked they stay usable until the panel closes.
+  const memFiles = new Map();
+  async function saveFile(key, blob) {
+    if (await dbSet(key, blob)) return true;
+    memFiles.set(key, blob);
+    notice('This computer would not save the file, so it will be gone when the panel closes. Storage may be full or blocked.');
+    return false;
+  }
+  const loadFile = async (key) => memFiles.get(key) || dbGet(key);
+  function deleteFile(key) { memFiles.delete(key); return dbDel(key); }
+
+  // Deletes stored files that no saved overlay uses, such as when the panel closed right after a removal.
+  async function cleanStorage() {
+    const saved = await dbGet('items');
+    if (!Array.isArray(saved)) return;
+    const used = new Set([...saved, ...state.items].map((i) => i.id));
+    if (removed) used.add(removed.item.id);
+    let keys = [];
+    try { keys = await dbOp('readonly', (s) => s.getAllKeys()); } catch { return; }
+    for (const key of keys) {
+      const m = /^(?:blob|logo):(.+)$/.exec(key);
+      if (m && !used.has(m[1])) await dbDel(key);
+    }
+  }
 
   let saveTimer = 0;
   function saveLibrarySoon() {
     clearTimeout(saveTimer);
     saveTimer = setTimeout(saveLibraryNow, 300);
   }
+  // Teams can close the panel at any moment, so don't leave an edit waiting for the timer.
+  // An IndexedDB write may not finish while the page closes. localStorage is written on the spot,
+  // so it holds the edit until IndexedDB has it (see loadLibrary).
+  const UNSAVED = 'teams-overlay-unsaved';
+  function flushSave() {
+    if (!saveTimer) return;
+    try { localStorage.setItem(UNSAVED, JSON.stringify({ items: state.items, active: state.activeId })); } catch { /* blocked or full */ }
+    saveLibraryNow();
+  }
+  function takeUnsaved() {
+    try { const u = JSON.parse(localStorage.getItem(UNSAVED)); return u && Array.isArray(u.items) ? u : null; } catch { return null; }
+  }
+  window.addEventListener('pagehide', flushSave);
+  document.addEventListener('visibilitychange', () => { if (document.hidden) flushSave(); });
   function saveLibraryNow() {
     clearTimeout(saveTimer);
+    saveTimer = 0;
     return Promise.all([
       dbSet('items', state.items.map((i) => ({ ...i }))),
       dbSet('active', state.activeId),
-    ]);
+    ]).then((ok) => { if (ok.every(Boolean)) try { localStorage.removeItem(UNSAVED); } catch { /* blocked */ } });
   }
 
   // ---------- file types ------------------------------------------------------
@@ -149,6 +210,8 @@
   // Decodes every frame up front so playback follows the clock, not a timer.
   // Timers and requestAnimationFrame get throttled when the Teams panel is hidden.
   const ANIM_BYTES_CAP = 300e6;
+  const PREMULTIPLY = { premultiplyAlpha: 'premultiply' }; // the WebGL shader expects this
+  const VIDEO_LOAD_MS = 15000;
   async function decodeImage(blob, type) {
     const mayAnimate = /^image\/(gif|webp|png|apng)$/.test(type) && 'ImageDecoder' in window;
     if (mayAnimate) {
@@ -165,7 +228,7 @@
           first.close();
           const bytes = w * h * 4 * count;
           const scale = bytes > ANIM_BYTES_CAP ? Math.sqrt(ANIM_BYTES_CAP / bytes) : 1;
-          const opts = scale < 1 ? { resizeWidth: Math.max(1, Math.round(w * scale)), resizeHeight: Math.max(1, Math.round(h * scale)), resizeQuality: 'medium' } : {};
+          const opts = scale < 1 ? { resizeWidth: Math.max(1, Math.round(w * scale)), resizeHeight: Math.max(1, Math.round(h * scale)), resizeQuality: 'medium', ...PREMULTIPLY } : PREMULTIPLY;
           const frames = [], ends = [];
           let total = 0;
           for (let i = 0; i < count; i++) {
@@ -186,7 +249,7 @@
         log('Animated decode failed, showing it as a still:', e);
       }
     }
-    const bitmap = await createImageBitmap(blob);
+    const bitmap = await createImageBitmap(blob, PREMULTIPLY);
     return { kind: 'image', bitmap, w: bitmap.width, h: bitmap.height };
   }
 
@@ -201,6 +264,7 @@
       await new Promise((resolve, reject) => {
         el.onloadeddata = resolve;
         el.onerror = () => reject(new Error('This video format could not be played. MP4 (H.264) or WebM works best.'));
+        setTimeout(() => reject(new Error('The video took too long to open.')), VIDEO_LOAD_MS);
       });
     } catch (e) {
       URL.revokeObjectURL(el.src); el.remove();
@@ -323,10 +387,10 @@
   async function ensureLogo(item) {
     if (!item.banner || !item.banner.logo) return null;
     if (logos.has(item.id)) return logos.get(item.id);
-    const blob = await dbGet('logo:' + item.id);
-    if (!blob) { log('The saved logo for "' + item.name + '" is missing. Add it again.'); return null; }
+    const blob = await loadFile('logo:' + item.id);
+    if (!blob) { notice('The saved logo for "' + item.name + '" is missing. Add it again.'); return null; }
     try { const l = await decodeLogo(blob); logos.set(item.id, l); return l; }
-    catch (e) { log('Could not open logo:', e); return null; }
+    catch (e) { notice('Could not open the logo: ' + reason(e)); return null; }
   }
   const bannerSource = (item) => renderBanner(item.banner, item.banner.logo ? logos.get(item.id) : null);
 
@@ -344,18 +408,42 @@
     } catch { return ''; }
   }
 
-  function setSource(src) {
+  function setSource(src, id = state.activeId) {
     const old = state.source;
     state.source = src;
+    state.sourceFor = src ? id : null;
     state.sourceSerial++;
-    keyedCache.key = ''; yuvCache.key = '';
+    resetCaches();
     disposeSourceObj(old);
     bump();
   }
 
+  // The name banner chosen to go on top of the active file overlay.
+  let companionToken = 0;
+  async function refreshCompanion() {
+    const token = ++companionToken;
+    const item = activeItem();
+    const banner = item && item.kind === 'file' ? itemById(item.bannerId) : null;
+    if (banner) await ensureLogo(banner);
+    if (token !== companionToken) return;
+    state.companion = banner ? { id: banner.id, src: bannerSource(banner) } : null;
+    resetCaches();
+    bump();
+  }
+
+  // Where a new file starts. Only frame-shaped files fill the picture; a logo stretched over
+  // the whole camera is never what someone wants.
+  function startingPlacement(w, h, type) {
+    const ar = w / h;
+    if (ar >= 1.6 && ar <= 1.95) return { fit: 'fill' };
+    if (type.startsWith('video/') || (w >= 1000 && ar >= 1.25 && ar < 1.6)) return { fit: 'contain' };
+    // 20% of the width, or less when that would be taller than about a third of the picture.
+    return { fit: 'br', size: Math.max(5, Math.round(Math.min(20, 35 * ar * 9 / 16))) };
+  }
+
   async function buildSource(item) {
     if (item.kind === 'banner') { await ensureLogo(item); return bannerSource(item); }
-    const blob = await dbGet('blob:' + item.id);
+    const blob = await loadFile('blob:' + item.id);
     if (!blob) throw new Error('The saved file for "' + item.name + '" is missing. Add it again.');
     return decodeBlob(blob, item.type);
   }
@@ -366,15 +454,16 @@
     state.activeId = id;
     const item = activeItem();
     renderAll();
-    if (!item) { setSource(null); renderAll(); return; }
+    if (!item) { setSource(null); refreshCompanion(); renderAll(); return; }
     try {
       const src = await buildSource(item);
       if (token !== loadToken) { disposeSourceObj(src); return; }
-      setSource(src);
+      setSource(src, id);
+      await refreshCompanion();
       if (!item.thumb) { const d = drawableOf(src); if (d) { item.thumb = makeThumb(d.img, d.w, d.h); saveLibrarySoon(); } }
       log('Using overlay:', item.name, describeSource(src));
     } catch (e) {
-      if (token === loadToken) { setSource(null); log('Could not open overlay:', e); }
+      if (token === loadToken) { setSource(null); notice('Could not open "' + item.name + '": ' + reason(e)); }
     }
     saveLibrarySoon();
     renderAll();
@@ -390,6 +479,8 @@
 
   async function addFiles(fileList) {
     const files = Array.from(fileList || []);
+    await libraryLoaded;
+    let added = 0;
     for (const file of files) {
       const type = guessType(file.name, file.type);
       log('Loading', file.name, '(' + (type || 'unknown type') + ', ' + Math.round(file.size / 1024) + ' KB)');
@@ -398,8 +489,14 @@
       try {
         if (!type.startsWith('image/') && !type.startsWith('video/')) throw new Error('Pick a PNG, GIF, JPG, WebP or a video file.');
         src = await decodeBlob(file, type);
-      } catch (e) { log('Could not load', file.name + ':', e); continue; }
-      const item = { id: newId(), name: baseName(file.name), kind: 'file', type, settings: { ...DEFAULT_SETTINGS }, thumb: '' };
+      } catch (e) {
+        notice('Could not add ' + file.name + '. ' + reason(e));
+        // This attempt cancelled any overlay that was still loading, so load that one again.
+        if (token === loadToken && state.activeId && state.sourceFor !== state.activeId) await activate(state.activeId);
+        continue;
+      }
+      const settings = { ...DEFAULT_SETTINGS, ...startingPlacement(src.w, src.h, type) };
+      const item = { id: newId(), name: baseName(file.name), kind: 'file', type, settings, thumb: '' };
       const d = drawableOf(src);
       if (d) {
         item.thumb = makeThumb(d.img, d.w, d.h);
@@ -409,19 +506,28 @@
           log('Green screen detected, removing', k.hex, '(' + Math.round(k.frac * 100) + '% of the border)');
         }
       }
-      await dbSet('blob:' + item.id, file);
+      await saveFile('blob:' + item.id, file);
       state.items.push(item);
+      added++;
       if (token !== loadToken) { disposeSourceObj(src); saveLibrarySoon(); continue; }
       state.activeId = item.id;
       setSource(src);
+      refreshCompanion();
       log('Added overlay:', item.name, describeSource(src));
       await saveLibraryNow();
     }
     renderAll();
-    if (files.length && state.activeId && state.selected !== CUSTOM_ID) selectEffect(CUSTOM_ID);
+    if (added) keepStorage();
+    if (added && state.activeId && state.selected !== CUSTOM_ID) selectEffect(CUSTOM_ID);
   }
 
-  function addBanner() {
+  // Asks the browser not to clear the saved overlays when the disk gets full.
+  function keepStorage() {
+    try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {}); } catch { /* optional */ }
+  }
+
+  async function addBanner() {
+    await libraryLoaded;
     const item = {
       id: newId(), name: 'Name banner', kind: 'banner', type: 'banner',
       settings: { ...BANNER_SETTINGS }, banner: { ...DEFAULT_BANNER }, thumb: '',
@@ -430,32 +536,74 @@
     loadToken++;
     state.activeId = item.id;
     setSource(bannerSource(item));
+    refreshCompanion();
     item.thumb = makeThumb(state.source.canvas, state.source.w, state.source.h);
     saveLibraryNow();
+    keepStorage();
     renderAll();
     if (state.selected !== CUSTOM_ID) selectEffect(CUSTOM_ID);
     const input = $('banner-name');
     if (input) input.focus();
   }
 
+  // Removing is undoable for a few seconds; the stored file is deleted only after that.
+  const UNDO_MS = 8000;
+  let removed = null;
+  function finishRemoval() {
+    if (!removed) return;
+    const { item, timer } = removed;
+    clearTimeout(timer);
+    removed = null;
+    deleteFile('blob:' + item.id);
+    if (item.kind === 'banner') { deleteFile('logo:' + item.id); logos.delete(item.id); }
+  }
   async function removeItem(id) {
     const idx = state.items.findIndex((i) => i.id === id);
     if (idx < 0) return;
+    finishRemoval();
     const [item] = state.items.splice(idx, 1);
-    log('Removed overlay:', item.name);
-    dbDel('blob:' + id);
-    if (item.kind === 'banner') { dbDel('logo:' + id); logos.delete(id); }
-    if (state.activeId === id) {
+    const wasActive = state.activeId === id;
+    removed = { item, idx, wasActive, timer: setTimeout(finishRemoval, UNDO_MS) };
+    notice('Removed "' + item.name + '".', { action: 'Undo', onAction: undoRemove, ms: UNDO_MS - 500 });
+    if (wasActive) {
       const next = state.items[Math.min(idx, state.items.length - 1)];
-      await activate(next ? next.id : null);
+      state.activeId = next ? next.id : null;
     }
     saveLibraryNow();
-    renderAll();
+    if (wasActive) await activate(state.activeId);
+    else { await refreshCompanion(); renderAll(); }
+  }
+  async function undoRemove() {
+    if (!removed) return;
+    const { item, idx, wasActive, timer } = removed;
+    clearTimeout(timer);
+    removed = null;
+    state.items.splice(Math.min(idx, state.items.length), 0, item);
+    log('Restored overlay:', item.name);
+    if (wasActive) await activate(item.id);
+    else { await refreshCompanion(); renderAll(); }
+    saveLibraryNow();
+  }
+
+  async function duplicateItem() {
+    const item = activeItem();
+    if (!item) return;
+    const copy = { ...item, id: newId(), name: (item.name + ' copy').slice(0, 60), autoName: undefined, settings: { ...item.settings } };
+    if (item.banner) copy.banner = { ...item.banner };
+    const prefix = item.kind === 'banner' ? 'logo:' : 'blob:';
+    const file = await loadFile(prefix + item.id);
+    if (file) await saveFile(prefix + copy.id, file);
+    state.items.splice(state.items.indexOf(item) + 1, 0, copy);
+    log('Duplicated overlay:', item.name);
+    await activate(copy.id);
+    saveLibraryNow();
   }
 
   async function loadLibrary() {
     let items = await dbGet('items');
     let active = await dbGet('active');
+    const unsaved = takeUnsaved();
+    if (unsaved) { items = unsaved.items; active = unsaved.active; saveLibrarySoon(); }
     if (!Array.isArray(items)) {
       items = [];
       // Migrate the single saved file from version 1.0.
@@ -492,10 +640,33 @@
     }
     if (s.kind === 'video') {
       const el = s.el;
-      if (el.readyState < 2 || !el.videoWidth) return null;
+      // A video has no picture for a moment each time it loops. Show the last one, or the overlay blinks.
+      if (!hasPicture(s)) return s.held ? { img: s.held, w: s.held.width, h: s.held.height, key: 'h' + s.heldT } : null;
+      holdVideoFrame(s);
       return { img: el, w: el.videoWidth, h: el.videoHeight, key: 'v' + el.currentTime };
     }
     return null;
+  }
+
+  // Just after a loop a video can say it is ready before it has a picture to draw. Making a
+  // VideoFrame from it (a reference, not a copy) fails in that case.
+  function hasPicture(s) {
+    const el = s.el;
+    if (el.readyState < 2 || el.seeking || !el.videoWidth) return false;
+    if (!s.held || el.currentTime > 0.5) return true;
+    try { new VideoFrame(el).close(); return true; } catch { return false; }
+  }
+
+  // Keeps a copy of a recent picture. Copying every frame would be wasteful, so it is once a
+  // second, and every new frame just before the end so that the loop looks seamless.
+  function holdVideoFrame(s) {
+    const el = s.el, t = el.currentTime, now = performance.now();
+    if (s.held && (t === s.heldT || (now - s.heldAt < 1000 && el.duration - t > 0.25))) return;
+    if (!s.held) s.held = new OffscreenCanvas(el.videoWidth, el.videoHeight);
+    const ctx = s.held.getContext('2d');
+    ctx.clearRect(0, 0, s.held.width, s.held.height);
+    ctx.drawImage(el, 0, 0, s.held.width, s.held.height);
+    s.heldT = t; s.heldAt = now;
   }
 
   // Keeps the hidden overlay video moving even if the browser pauses or throttles it.
@@ -518,6 +689,7 @@
   }
 
   // ---------- layout --------------------------------------------------------------
+  const isMovable = (st) => st.fit !== 'fill' && st.fit !== 'cover';
   function placeRect(d, W, H, st) {
     if (st.fit === 'fill') return { x: 0, y: 0, w: W, h: H };
     if (st.fit === 'contain' || st.fit === 'cover') {
@@ -528,6 +700,7 @@
     let w, h;
     if (d.byHeight) { const sc = (H / 1080) * (st.size / 45); w = d.w * sc; h = d.h * sc; }
     else { w = W * st.size / 100; h = w * d.h / d.w; }
+    if (st.fit === 'free') return { x: (W - w) * st.x / 100, y: (H - h) * st.y / 100, w, h };
     const m = W * st.margin / 100;
     const col = st.fit[1], row = st.fit[0];
     const x = col === 'l' ? m : col === 'r' ? W - w - m : (W - w) / 2;
@@ -587,28 +760,37 @@
     return { img: testLayer.canvas, w: W, h: H, key: 't' + sec };
   }
 
-  // What to draw over the camera this frame, or null for a pass-through.
-  function currentLayer(W, H) {
+  // What to draw over the camera this frame, bottom to top, or null for a pass-through.
+  // Each layer has a slot so its texture and pixel caches survive changes in the other layer.
+  function currentLayers(W, H) {
     if (state.selected === TEST_ID) {
       const d = testDrawable(W, H);
-      return { d, rect: { x: 0, y: 0, w: W, h: H }, key: null, opacity: 1, contentKey: 'test:' + d.key, layerKey: 'test:' + d.key + '|' + W + 'x' + H };
+      return [{ slot: 0, d, rect: { x: 0, y: 0, w: W, h: H }, key: null, opacity: 1, contentKey: 'test:' + d.key, layerKey: 'test:' + d.key + '|' + W + 'x' + H }];
     }
-    if (state.selected !== CUSTOM_ID) return null;
-    const item = activeItem();
-    if (!item || !state.source) return null;
-    const d = getDrawable();
-    if (!d) return null;
-    const st = item.settings;
-    if (st.opacity <= 0) return null;
-    const contentKey = state.sourceSerial + ':' + d.key;
-    return {
-      d,
-      rect: placeRect(d, W, H, st),
-      key: st.chroma && item.kind !== 'banner' ? keyParams(st) : null,
-      opacity: st.opacity / 100,
-      contentKey,
-      layerKey: contentKey + '|' + state.version + '|' + W + 'x' + H,
+    return state.selected === CUSTOM_ID ? overlayLayers(W, H) : null;
+  }
+  function overlayLayers(W, H) {
+    const layers = [];
+    const add = (slot, item, d, contentKey) => {
+      if (!item || !d || item.settings.opacity <= 0) return;
+      const st = item.settings;
+      layers.push({
+        slot, item, d,
+        rect: placeRect(d, W, H, st),
+        key: st.chroma && item.kind !== 'banner' ? keyParams(st) : null,
+        opacity: st.opacity / 100,
+        contentKey,
+        layerKey: contentKey + '|' + state.version + '|' + W + 'x' + H,
+      });
     };
+    const d = getDrawable();
+    // sourceFor, not activeId: while a new overlay loads, the old one keeps its own settings.
+    if (d) add(0, itemById(state.sourceFor), d, state.sourceSerial + ':' + d.key);
+    if (state.companion && state.companion.id !== state.sourceFor) {
+      const cd = drawableOf(state.companion.src);
+      add(1, itemById(state.companion.id), cd, cd.key);
+    }
+    return layers.length ? layers : null;
   }
 
   // ---------- WebGL2 compositor -----------------------------------------------------
@@ -641,8 +823,10 @@ uniform float uSmooth;
 uniform int uSpill;
 out vec4 o;
 void main() {
+  // The texture is premultiplied so that soft edges blend without a dark fringe.
   vec4 c = texture(uTex, vUv);
   float a = c.a;
+  if (a > 0.0) c.rgb = min(c.rgb / a, 1.0);
   if (uKey == 1 && a > 0.0) {
     vec3 p = c.rgb * 255.0;
     float cb = -0.168736 * p.r - 0.331264 * p.g + 0.5 * p.b;
@@ -657,7 +841,7 @@ void main() {
   o = vec4(c.rgb, a * uOpacity);
 }`;
 
-  const R = { mode: 'webgl', gl: null, canvas: null, cam: null, ov: null, camTex: null, ovTex: null, ovKey: '', vao: null, info: '—', losses: 0, errors: 0 };
+  const R = { mode: 'webgl', gl: null, canvas: null, cam: null, ov: null, camTex: null, ovTex: [], ovKey: ['', ''], vao: null, info: '—', losses: 0, errors: 0 };
 
   function compile(gl, vs, fs) {
     const prog = gl.createProgram();
@@ -695,7 +879,7 @@ void main() {
         if (!gl) throw new Error('WebGL2 is not available');
         canvas.addEventListener('webglcontextlost', (e) => {
           e.preventDefault();
-          R.gl = null; R.ovKey = ''; R.losses++;
+          R.gl = null; R.ovKey = ['', '']; R.losses++;
           log('Graphics context lost' + (R.losses >= 3 ? ', switching to the 2D renderer' : ', rebuilding'));
           if (R.losses >= 3) R.mode = '2d';
         });
@@ -709,7 +893,7 @@ void main() {
         gl.enableVertexAttribArray(0);
         gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
         R.camTex = makeTex(gl, false);
-        R.ovTex = makeTex(gl, true);
+        R.ovTex = [makeTex(gl, true), makeTex(gl, true)];
         gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
         gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
         const dbg = gl.getExtension('WEBGL_debug_renderer_info');
@@ -719,7 +903,7 @@ void main() {
         if (/swiftshader|llvmpipe|software|basic render/i.test(name) && !R.allowSoftware) {
           throw new Error('only software WebGL is available (' + name + ')');
         }
-        R.canvas = canvas; R.gl = gl; R.ovKey = '';
+        R.canvas = canvas; R.gl = gl; R.ovKey = ['', ''];
         log('Renderer:', R.info);
       } catch (e) {
         R.mode = '2d'; R.gl = null;
@@ -738,16 +922,20 @@ void main() {
   }
 
   function glDrawOverlay(gl, layer, W, H) {
-    if (R.ovKey !== layer.contentKey) {
-      gl.bindTexture(gl.TEXTURE_2D, R.ovTex);
+    const tex = R.ovTex[layer.slot];
+    if (R.ovKey[layer.slot] !== layer.contentKey) {
+      gl.bindTexture(gl.TEXTURE_2D, tex);
+      // Ignored for ImageBitmaps, which are created premultiplied (see PREMULTIPLY).
+      gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, layer.d.img);
+      gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
       gl.generateMipmap(gl.TEXTURE_2D);
-      R.ovKey = layer.contentKey;
+      R.ovKey[layer.slot] = layer.contentKey;
     }
     const p = R.ov;
     gl.useProgram(p.prog);
     gl.activeTexture(gl.TEXTURE0);
-    gl.bindTexture(gl.TEXTURE_2D, R.ovTex);
+    gl.bindTexture(gl.TEXTURE_2D, tex);
     gl.uniform1i(p.u.uTex, 0);
     gl.uniform2f(p.u.uRes, W, H);
     const r = layer.rect;
@@ -764,7 +952,7 @@ void main() {
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
   }
 
-  function glComposite(frame, layer, W, H) {
+  function glComposite(frame, layers, W, H) {
     const gl = R.gl;
     gl.viewport(0, 0, W, H);
     gl.bindVertexArray(R.vao);
@@ -779,7 +967,7 @@ void main() {
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
     gl.enable(gl.BLEND);
     gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
-    glDrawOverlay(gl, layer, W, H);
+    for (const layer of layers) glDrawOverlay(gl, layer, W, H);
     const bitmap = R.canvas.transferToImageBitmap();
     const out = new VideoFrame(bitmap, { timestamp: frame.timestamp });
     bitmap.close();
@@ -805,6 +993,7 @@ void main() {
   // ---------- 2D fallback compositor ----------------------------------------------------
   let keyScale = 1; // lowered when frames are slow
   const keyedCache = { key: '', canvas: null };
+  function resetCaches() { keyedCache.key = ''; for (const c of yuvCaches) c.key = ''; }
 
   function chromaKeyCpu(px, k) {
     for (let i = 0; i < px.length; i += 4) {
@@ -823,26 +1012,26 @@ void main() {
   }
 
   // Keys the overlay at the size it is drawn (never bigger than the source), not at camera size.
-  function keyed2d(layer) {
+  function keyed2d(layer, cache = keyedCache, scale = keyScale) {
     const d = layer.d;
-    const w = Math.max(1, Math.round(Math.min(d.w, Math.abs(layer.rect.w)) * keyScale));
-    const h = Math.max(1, Math.round(Math.min(d.h, Math.abs(layer.rect.h)) * keyScale));
+    const w = Math.max(1, Math.round(Math.min(d.w, Math.abs(layer.rect.w)) * scale));
+    const h = Math.max(1, Math.round(Math.min(d.h, Math.abs(layer.rect.h)) * scale));
     const key = layer.contentKey + '|' + state.version + '|' + w + 'x' + h;
-    if (keyedCache.key === key) return keyedCache.canvas;
-    let c = keyedCache.canvas;
-    if (!c || c.width !== w || c.height !== h) { c = new OffscreenCanvas(w, h); keyedCache.canvas = c; }
+    if (cache.key === key) return cache.canvas;
+    let c = cache.canvas;
+    if (!c || c.width !== w || c.height !== h) { c = new OffscreenCanvas(w, h); cache.canvas = c; }
     const ctx = c.getContext('2d', { willReadFrequently: true });
     ctx.clearRect(0, 0, w, h);
     ctx.drawImage(d.img, 0, 0, w, h);
     const img = ctx.getImageData(0, 0, w, h);
     chromaKeyCpu(img.data, layer.key);
     ctx.putImageData(img, 0, 0);
-    keyedCache.key = key;
+    cache.key = key;
     return c;
   }
 
-  function draw2dLayer(ctx, layer) {
-    const img = layer.key ? keyed2d(layer) : layer.d.img;
+  function draw2dLayer(ctx, layer, cache, scale) {
+    const img = layer.key ? keyed2d(layer, cache, scale) : layer.d.img;
     const r = layer.rect;
     ctx.globalAlpha = layer.opacity;
     ctx.drawImage(img, r.x, r.y, r.w, r.h);
@@ -850,13 +1039,13 @@ void main() {
   }
 
   const c2d = { canvas: null, ctx: null, layerCanvas: null, layerCtx: null };
-  function composite2d(frame, layer, W, H) {
+  function composite2d(frame, layers, W, H) {
     if (!c2d.canvas || c2d.canvas.width !== W || c2d.canvas.height !== H) {
       c2d.canvas = new OffscreenCanvas(W, H);
       c2d.ctx = c2d.canvas.getContext('2d');
     }
     c2d.ctx.drawImage(frame, 0, 0, W, H);
-    draw2dLayer(c2d.ctx, layer);
+    for (const layer of layers) draw2dLayer(c2d.ctx, layer);
     return new VideoFrame(c2d.canvas, { timestamp: frame.timestamp });
   }
 
@@ -942,8 +1131,9 @@ void main() {
     }
   }
 
-  const yuvCache = { key: '', box: null, yuva: null };
+  const yuvCaches = [0, 1].map(() => ({ key: '', box: null, yuva: null }));
   function layerYuva(layer, W, H) {
+    const yuvCache = yuvCaches[layer.slot];
     if (yuvCache.key === layer.layerKey) return yuvCache;
     const b = evenBox(layer.rect, W, H);
     let yuva = null;
@@ -972,11 +1162,11 @@ void main() {
     try {
       const W = frame.displayWidth, H = frame.displayHeight;
       noteFrame('VideoFrame', W, H);
-      const layer = isActive() ? currentLayer(W, H) : null;
-      if (!layer) { stat(t0); return frame; }
+      const layers = isActive() ? currentLayers(W, H) : null;
+      if (!layers) { stat(t0); return frame; }
       let out = null;
-      if (glReady(W, H)) { try { out = glComposite(frame, layer, W, H); } catch (e) { glFailed(e); } }
-      if (!out) out = composite2d(frame, layer, W, H);
+      if (glReady(W, H)) { try { out = glComposite(frame, layers, W, H); } catch (e) { glFailed(e); } }
+      if (!out) out = composite2d(frame, layers, W, H);
       frame.close();
       stat(t0);
       return out;
@@ -992,8 +1182,8 @@ void main() {
     try {
       const W = buf.width, H = buf.height;
       noteFrame('NV12 buffer', W, H);
-      const layer = isActive() ? currentLayer(W, H) : null;
-      if (layer) {
+      const layers = isActive() ? currentLayers(W, H) : null;
+      for (const layer of layers || []) {
         const c = layerYuva(layer, W, H);
         if (c.yuva) blendNV12(buf.videoFrameBuffer, H, buf.lumaStride || W, buf.chromaStride || W, c.box, c.yuva);
       }
@@ -1014,7 +1204,7 @@ void main() {
     if (state.slow && !wasSlow) {
       if (R.mode === 'webgl') {
         log('Frames are slow (' + state.ms.toFixed(1) + ' ms each) with WebGL. Trying the 2D renderer.');
-        R.mode = '2d'; R.gl = null; yuvCache.key = '';
+        R.mode = '2d'; R.gl = null; resetCaches();
         slowSecs = 0; state.slow = false;
       } else {
         log('Frames are slow (' + state.ms.toFixed(1) + ' ms each). Lowering green-screen quality.');
@@ -1094,10 +1284,14 @@ void main() {
 
   function renderLibrary() {
     const ul = $('library');
+    // The list is rebuilt, so put keyboard focus back where it was (or on the overlay in use).
+    const held = ul.contains(document.activeElement) ? document.activeElement : null;
+    const focus = held && { id: held.closest('.lib-item').dataset.id, cls: held.className };
     ul.textContent = '';
     for (const item of state.items) {
       const li = document.createElement('li');
       li.className = 'lib-item';
+      li.dataset.id = item.id;
       const pick = document.createElement('button');
       pick.type = 'button';
       pick.className = 'lib-pick';
@@ -1124,6 +1318,11 @@ void main() {
       li.append(pick, rm);
       ul.append(li);
     }
+    if (focus) {
+      const same = Array.from(ul.children).find((li) => li.dataset.id === focus.id);
+      const el = same ? same.querySelector('.' + focus.cls) : ul.querySelector('[aria-pressed="true"]') || $('file');
+      el.focus({ preventScroll: true });
+    }
   }
 
   function renderEditor() {
@@ -1146,10 +1345,13 @@ void main() {
       setVal($('logo-size'), ls); $('logo-size-out').textContent = ls + '%';
       $('logo-pick').textContent = b.logo ? 'Change…' : 'Add logo…';
     }
+    renderCompanionPicker(item);
     setVal($('fit'), s.fit);
+    $('stage').classList.toggle('movable', isMovable(s) || !!state.companion);
+    $('stage-hint').textContent = isMovable(s) ? 'Drag it to move it, or use the arrow keys.' : 'This overlay fills the picture. To move it, pick another placement below.';
     const edge = !['fill', 'contain', 'cover'].includes(s.fit);
     $('size-row').hidden = !edge;
-    $('margin-row').hidden = !edge;
+    $('margin-row').hidden = !edge || s.fit === 'free';
     $('size').min = banner ? 15 : 5;
     $('size').max = banner ? 120 : 100;
     setVal($('size'), s.size); $('size-out').textContent = s.size + '%';
@@ -1160,6 +1362,20 @@ void main() {
     setVal($('key-color'), s.keyColor);
     setVal($('similarity'), s.similarity); $('similarity-out').textContent = s.similarity + '%';
     setVal($('smoothness'), s.smoothness); $('smoothness-out').textContent = s.smoothness + '%';
+  }
+
+  function renderCompanionPicker(item) {
+    $('with-banner-row').hidden = item.kind === 'banner';
+    const banners = state.items.filter((i) => i.kind === 'banner');
+    const sel = $('with-banner');
+    const options = [['', banners.length ? 'None' : 'Add a name banner first'], ...banners.map((b) => [b.id, b.name])];
+    const sig = JSON.stringify(options);
+    if (sel.dataset.sig !== sig) {
+      sel.dataset.sig = sig;
+      sel.replaceChildren(...options.map(([value, text]) => new Option(text, value)));
+    }
+    sel.disabled = !banners.length;
+    sel.value = banners.some((b) => b.id === item.bannerId) ? item.bannerId : '';
   }
 
   function renderAll() { renderEffects(); renderLibrary(); renderEditor(); renderStatus(); }
@@ -1178,7 +1394,7 @@ void main() {
       const what = state.selected === TEST_ID ? 'Test frame on' : (activeItem() ? 'Overlay on' : 'No overlay chosen');
       if (state.slow) setStatusLine('warn', what + ', but slow: ' + state.ms.toFixed(0) + ' ms per frame. Try a smaller overlay.');
       else setStatusLine('ok', what + ' · ' + state.fps + ' fps');
-    } else if (isActive()) setStatusLine('', 'Effect applied. Waiting for video from Teams…');
+    } else if (isActive() && state.inTeams) setStatusLine('', 'Effect applied. Waiting for video from Teams…');
     else if (state.inTeams) setStatusLine('', 'Connected to Teams. No effect applied.');
     else if (previewOn) setStatusLine('', 'Previewing with your webcam.');
     else setStatusLine('', 'Not in Teams. Use Preview below to try overlays with your webcam.');
@@ -1187,7 +1403,7 @@ void main() {
     if (state.fps) {
       stats.textContent = state.fps + ' fps via ' + state.frame.path + ', ' + state.ms.toFixed(1) + ' ms per frame' +
         (state.frame.errors ? ', ' + state.frame.errors + ' errors' : '');
-    } else stats.textContent = isActive() ? 'Waiting for frames from Teams…' : 'No effect applied';
+    } else stats.textContent = isActive() ? 'Waiting for frames…' : 'No effect applied';
     renderDiag();
   }
 
@@ -1206,6 +1422,7 @@ void main() {
       ['Speed', state.fps ? state.fps + ' fps, ' + state.ms.toFixed(1) + ' ms/frame' : '—'],
       ['First frame', f.first ? f.first.toLocaleTimeString() : '—'],
       ['Effect', state.selected === TEST_ID ? 'Test frame' : state.selected === CUSTOM_ID ? 'My overlay' : 'off'],
+      ['Name banner on top', state.companion ? 'yes' : 'no'],
       ['Overlay', (activeItem() ? activeItem().name + ' ' : '') + describeSource(state.source) || '—'],
       ['Errors', String(f.errors)],
     ];
@@ -1255,6 +1472,93 @@ void main() {
   }
   setInterval(renderSourceView, 300);
 
+  // ---------- layout preview ------------------------------------------------------------
+  // Shows where the overlay sits, on a stand-in person rather than your camera, and lets you
+  // drag it. It is the picture other people get, so it is not mirrored.
+  const stageCache = { key: '', canvas: null };
+  let stageSig = '', stageBackdrop = null;
+  function drawBackdrop(W, H) {
+    const c = new OffscreenCanvas(W, H), ctx = c.getContext('2d');
+    const g = ctx.createLinearGradient(0, 0, 0, H);
+    g.addColorStop(0, '#5c6474'); g.addColorStop(1, '#3a404c');
+    ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+    ctx.fillStyle = '#8b93a5';
+    ctx.beginPath(); ctx.ellipse(W / 2, H * 0.4, H * 0.15, H * 0.19, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.ellipse(W / 2, H * 1.04, H * 0.42, H * 0.38, 0, 0, Math.PI * 2); ctx.fill();
+    return c;
+  }
+  function renderStage() {
+    if (document.hidden || $('editor').hidden) return;
+    const cv = $('stage'), W = cv.width, H = cv.height;
+    const layers = overlayLayers(W, H) || [];
+    const sig = layers.map((l) => l.layerKey).join('~') + '#' + state.version + (drag && drag.snapX ? 'x' : '') + (drag && drag.snapY ? 'y' : '');
+    if (sig === stageSig) return;
+    stageSig = sig;
+    const ctx = cv.getContext('2d');
+    ctx.drawImage(stageBackdrop || (stageBackdrop = drawBackdrop(W, H)), 0, 0);
+    try { for (const l of layers) draw2dLayer(ctx, l, stageCache, 0.5); } catch { stageSig = ''; /* frame not ready */ }
+    ctx.fillStyle = '#ffd400';
+    if (drag && drag.snapX) ctx.fillRect(W / 2 - 1, 0, 2, H);
+    if (drag && drag.snapY) ctx.fillRect(0, H / 2 - 1, W, 2);
+  }
+  setInterval(renderStage, 200);
+
+  let drag = null;
+  const layerAt = (x, y) => (overlayLayers($('stage').width, $('stage').height) || []).reverse()
+    .find((l) => isMovable(l.item.settings) && x >= l.rect.x && x <= l.rect.x + l.rect.w && y >= l.rect.y && y <= l.rect.y + l.rect.h);
+  function stagePoint(ev) {
+    const cv = $('stage'), r = cv.getBoundingClientRect();
+    return [(ev.clientX - r.left) * cv.width / r.width, (ev.clientY - r.top) * cv.height / r.height];
+  }
+  // Puts a layer's top left corner at x, y (stage pixels), kept inside the picture.
+  function moveLayer(layer, x, y) {
+    const { width: W, height: H } = $('stage');
+    const { rect, d, item } = layer, s = item.settings;
+    if (s.fit === 'contain') {
+      const size = d.byHeight ? (rect.h / d.h) * (1080 / H) * 45 : rect.w / W * 100;
+      s.size = Math.round(Math.min(size, d.byHeight ? 120 : 100));
+    }
+    const share = (v, room) => Math.abs(room) < 1 ? 50 : Math.min(100, Math.max(0, v / room * 100));
+    s.fit = 'free';
+    s.x = share(x, W - rect.w); s.y = share(y, H - rect.h);
+    settingsUpdated();
+    renderStage();
+  }
+  function wireStage() {
+    const cv = $('stage');
+    cv.addEventListener('pointerdown', (ev) => {
+      const [px, py] = stagePoint(ev), layer = layerAt(px, py);
+      if (!layer || ev.button) return;
+      drag = { layer, dx: px - layer.rect.x, dy: py - layer.rect.y, px, py, moved: false, snapX: false, snapY: false };
+      cv.setPointerCapture(ev.pointerId);
+      cv.classList.add('dragging');
+    });
+    cv.addEventListener('pointermove', (ev) => {
+      const [px, py] = stagePoint(ev);
+      if (!drag) { cv.style.cursor = layerAt(px, py) ? 'grab' : ''; return; }
+      if (!drag.moved && Math.hypot(px - drag.px, py - drag.py) < 4) return; // a click, not a drag
+      drag.moved = true;
+      const { rect } = drag.layer, W = cv.width, H = cv.height;
+      let x = px - drag.dx, y = py - drag.dy;
+      const cx = (W - rect.w) / 2, cy = (H - rect.h) / 2;
+      drag.snapX = Math.abs(x - cx) < W * 0.015; drag.snapY = Math.abs(y - cy) < W * 0.015;
+      if (drag.snapX) x = cx;
+      if (drag.snapY) y = cy;
+      moveLayer(drag.layer, x, y);
+    });
+    const end = () => { drag = null; cv.classList.remove('dragging'); renderStage(); };
+    cv.addEventListener('pointerup', end);
+    cv.addEventListener('pointercancel', end);
+    cv.addEventListener('keydown', (ev) => {
+      const dir = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[ev.key];
+      const layer = dir && (overlayLayers(cv.width, cv.height) || []).find((l) => l.slot === 0);
+      if (!layer || !isMovable(layer.item.settings)) return;
+      ev.preventDefault();
+      const step = cv.width * (ev.shiftKey ? 0.05 : 0.01);
+      moveLayer(layer, layer.rect.x + dir[0] * step, layer.rect.y + dir[1] * step);
+    });
+  }
+
   function pickKeyAt(ev) {
     const item = activeItem();
     if (!item) return;
@@ -1278,14 +1582,14 @@ void main() {
     const d = drawableOf(state.source);
     if (!item || !d) return;
     const k = detectKey(d.img, d.w, d.h);
-    if (!k) { log('No clear background color found at the edges. Click the color in the picture instead.'); return; }
+    if (!k) { notice('No clear background color found at the edges. Click the color in the picture instead.'); return; }
     item.settings.keyColor = k.hex; item.settings.chroma = true;
     log('Auto key color:', k.hex, '(' + Math.round(k.frac * 100) + '% of the border)');
     settingsUpdated();
   }
 
   function settingsUpdated() {
-    bump(); keyedCache.key = ''; yuvCache.key = '';
+    bump(); resetCaches();
     renderEditor();
     saveLibrarySoon();
   }
@@ -1298,7 +1602,7 @@ void main() {
         window.microsoftTeams.videoEffects.notifySelectedVideoEffectChanged(
           window.microsoftTeams.videoEffects.EffectChangeType.EffectChanged, id);
         state.pending = id;
-      } catch (e) { log('Teams did not accept the effect change:', e); }
+      } catch (e) { notice('Teams did not accept the effect change: ' + reason(e)); }
     } else {
       state.selected = id; bump();
     }
@@ -1311,7 +1615,7 @@ void main() {
         window.microsoftTeams.videoEffects.notifySelectedVideoEffectChanged(
           window.microsoftTeams.videoEffects.EffectChangeType.EffectDisabled, undefined);
         state.pending = 'off';
-      } catch (e) { log('Teams did not accept turning the effect off:', e); }
+      } catch (e) { notice('Teams did not accept turning the effect off: ' + reason(e)); }
     } else {
       state.selected = undefined; bump();
     }
@@ -1358,12 +1662,12 @@ void main() {
     const item = activeItem();
     if (!item || item.kind !== 'banner' || !file) return;
     const type = logoType(file);
-    if (!type) { log('Pick a PNG, JPG, WebP or SVG file for the logo.'); return; }
-    if (file.size > LOGO_MAX_BYTES) { log('That logo file is over 10 MB. Pick a smaller one.'); return; }
+    if (!type) { notice('Pick a PNG, JPG, WebP or SVG file for the logo.'); return; }
+    if (file.size > LOGO_MAX_BYTES) { notice('That logo file is over 10 MB. Pick a smaller one.'); return; }
     let logo;
     try { logo = await decodeLogo(file.type ? file : new Blob([file], { type })); }
-    catch (e) { log('Could not load logo', file.name + ':', e); return; }
-    await dbSet('logo:' + item.id, file.type ? file : new Blob([file], { type }));
+    catch (e) { notice('Could not add ' + file.name + '. ' + reason(e)); return; }
+    await saveFile('logo:' + item.id, file.type ? file : new Blob([file], { type }));
     logos.set(item.id, logo);
     item.banner.logo = { name: file.name };
     log('Logo added to', item.name + ':', file.name);
@@ -1375,7 +1679,7 @@ void main() {
     if (!item || item.kind !== 'banner' || !item.banner.logo) return;
     delete item.banner.logo;
     logos.delete(item.id);
-    dbDel('logo:' + item.id);
+    deleteFile('logo:' + item.id);
     log('Logo removed from', item.name);
     redrawBanner(item);
     renderEditor();
@@ -1411,12 +1715,23 @@ void main() {
     $('reset').addEventListener('click', () => {
       const item = activeItem();
       if (!item) return;
-      item.settings = { ...(item.kind === 'banner' ? BANNER_SETTINGS : DEFAULT_SETTINGS) };
+      const src = state.sourceFor === item.id ? state.source : null;
+      item.settings = item.kind === 'banner' ? { ...BANNER_SETTINGS } : { ...DEFAULT_SETTINGS, ...(src ? startingPlacement(src.w, src.h, item.type) : {}) };
       settingsUpdated();
     });
+    $('with-banner').addEventListener('change', async () => {
+      const item = activeItem();
+      if (!item) return;
+      item.bannerId = $('with-banner').value || undefined;
+      await refreshCompanion();
+      settingsUpdated();
+    });
+    $('duplicate').addEventListener('click', duplicateItem);
+    $('notice-close').addEventListener('click', hideNotice);
+    wireStage();
     $('source-view').addEventListener('click', pickKeyAt);
     $('auto-key').addEventListener('click', autoKey);
-    $('btn-preview').addEventListener('click', startBrowserPreview);
+    $('btn-preview').addEventListener('click', toggleBrowserPreview);
     $('copy-diag').addEventListener('click', copyDiagnostics);
     $('details').addEventListener('toggle', () => { lastDiag = ''; renderDiag(); });
 
@@ -1435,21 +1750,34 @@ void main() {
 
   // ---------- browser preview (outside Teams) -----------------------------------------
   // Runs the same VideoFrame path on your own webcam so overlays can be tuned in a browser.
-  let previewOn = false;
-  async function startBrowserPreview() {
-    if (previewOn) return;
+  let previewOn = false, previewStream = null;
+  function stopBrowserPreview() {
+    previewOn = false;
+    if (previewStream) previewStream.getTracks().forEach((t) => t.stop());
+    previewStream = null;
+    $('preview').hidden = true;
+    $('btn-preview').textContent = 'Preview in this browser';
+    log('Browser preview stopped');
+    renderStatus();
+  }
+  async function toggleBrowserPreview() {
+    if (previewOn) { stopBrowserPreview(); return; }
+    $('btn-preview').disabled = true;
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ video: { width: 1280, height: 720 } });
       const cam = document.createElement('video');
+      previewStream = stream;
       cam.muted = true; cam.playsInline = true; cam.srcObject = stream;
       await cam.play();
       previewOn = true;
+      $('btn-preview').textContent = 'Stop preview';
       if (!isActive()) { state.selected = state.activeId ? CUSTOM_ID : TEST_ID; bump(); renderAll(); }
       const out = $('preview');
       out.hidden = false;
       const octx = out.getContext('2d');
       log('Browser preview started:', cam.videoWidth + '×' + cam.videoHeight);
       const loop = async () => {
+        if (previewStream !== stream) return;
         if (cam.readyState >= 2) {
           const frame = new VideoFrame(cam, { timestamp: performance.now() * 1000 });
           const result = await onVideoFrame({ videoFrame: frame });
@@ -1461,14 +1789,21 @@ void main() {
         requestAnimationFrame(loop);
       };
       requestAnimationFrame(loop);
-    } catch (e) { log('Browser preview failed:', e); }
+    } catch (e) {
+      stopBrowserPreview();
+      notice(e && e.name === 'NotAllowedError' ? 'The browser blocked the camera. Allow it in the address bar, then try again.'
+        : e && e.name === 'NotFoundError' ? 'No camera was found.' : 'The preview could not start: ' + reason(e));
+    }
+    $('btn-preview').disabled = false;
   }
 
   // ---------- startup -------------------------------------------------------------------
+  const libraryLoaded = loadLibrary().catch((e) => { notice('Your saved overlays could not be loaded: ' + reason(e)); });
   const restored = (async () => {
-    await loadLibrary();
-    if (state.activeId) await activate(state.activeId);
+    await libraryLoaded;
+    if (state.activeId && !state.source) await activate(state.activeId);
     renderAll();
+    setTimeout(cleanStorage, 5000);
   })();
 
   let hostInfo = '';
@@ -1517,7 +1852,8 @@ void main() {
           renderAll();
           throw ve.EffectFailureReason.InvalidEffectId;
         }
-        if (effectId === CUSTOM_ID) await restored;
+        // Wait for the overlay, but never keep Teams waiting on a file that is slow to open.
+        if (effectId === CUSTOM_ID) await Promise.race([restored, new Promise((ok) => setTimeout(ok, 4000))]);
         state.selected = effectId || undefined;
         bump(); renderAll();
       });
@@ -1547,13 +1883,13 @@ void main() {
   // Handle for automated tests and for debugging from the browser console.
   window.__overlay = {
     APP_VERSION, state, onVideoFrame, onVideoBuffer, addFiles, addBanner, activate, removeItem,
-    detectKey, drawableOf, renderer: R, restored, TEST_ID, CUSTOM_ID, bump,
+    detectKey, drawableOf, renderer: R, restored, placeRect, cleanStorage, undoRemove, duplicateItem, TEST_ID, CUSTOM_ID, bump,
     select(id) { state.selected = id; bump(); renderAll(); },
     settings() { const i = activeItem(); return i && i.settings; },
     updateSettings(p) { const i = activeItem(); Object.assign(i.settings, p); settingsUpdated(); },
     updateBanner(p) { const i = activeItem(); Object.assign(i.banner, p); setSource(bannerSource(i)); settingsUpdated(); },
     setLogo, removeLogo, logos,
-    useRenderer(mode) { R.mode = mode; R.gl = null; R.allowSoftware = true; keyedCache.key = ''; yuvCache.key = ''; },
+    useRenderer(mode) { R.mode = mode; R.gl = null; R.allowSoftware = true; resetCaches(); },
   };
 
   wireUi();

@@ -58,7 +58,7 @@ window.microsoftTeams = (() => {
       check('unknown effect id rejected', threw && threw.includes('InvalidEffectId'), threw);
       await fr.click('#details summary');
       const diag = await fr.textContent('#diag');
-      check('diagnostics panel', diag.includes('App version1.2.0') && diag.includes('Handshakeready') && diag.includes('Frame pathVideoFrame'), diag.slice(0, 160));
+      check('diagnostics panel', diag.includes('App version1.3.0') && diag.includes('Handshakeready') && diag.includes('Frame pathVideoFrame'), diag.slice(0, 160));
     }
     check('no page errors', errs.length === 0, errs.join(' | '));
     await ctx.close();

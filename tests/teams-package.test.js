@@ -82,6 +82,11 @@ const shown = (dlPage.match(/id="package-version">([^<]+)</) || [])[1];
 check('download page shows the manifest version', shown === manifest.version, `page=${shown} manifest=${manifest.version}`);
 check('download page links the zip', dlPage.includes('href="webcam-overlay-teams-app.zip"'));
 
+// Teams caches the page, so index.html must ask for the new files whenever the version changes.
+const appVersion = (appJs.match(/APP_VERSION = '([^']+)'/) || [])[1];
+const indexHtml = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
+for (const f of ['app.js', 'style.css']) check(`index.html loads ${f} with ?v=${appVersion}`, indexHtml.includes(`"${f}?v=${appVersion}"`));
+
 (async () => {
   const browser = await chromium.launch();
   const page = await browser.newPage();

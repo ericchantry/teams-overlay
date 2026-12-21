@@ -6,7 +6,7 @@
   <title>Webcam Overlay</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%235b5fc7'/%3E%3Crect x='6' y='10' width='20' height='13' rx='3' fill='none' stroke='white' stroke-width='2'/%3E%3Ccircle cx='16' cy='16.5' r='3.5' fill='none' stroke='white' stroke-width='2'/%3E%3C/svg%3E">
   <!-- Bump ?v= together with APP_VERSION in app.js so Teams and GitHub Pages caches pick up new code. -->
-  <link rel="stylesheet" href="style.css?v=1.2.0">
+  <link rel="stylesheet" href="style.css?v=1.3.0">
 </head>
 <body>
   <main>
@@ -42,6 +42,11 @@
       <div class="card-head">
         <h2 id="editor-title">Settings</h2>
         <input id="item-name" class="item-name" type="text" aria-label="Overlay name" maxlength="60">
+      </div>
+
+      <div class="stage-wrap">
+        <canvas id="stage" width="640" height="360" tabindex="0" role="img" aria-label="Layout preview, as others see it. Arrow keys move the overlay." aria-describedby="stage-hint"></canvas>
+        <p id="stage-hint" class="hint"></p>
       </div>
 
       <div id="banner-opts" class="group">
@@ -104,6 +109,7 @@
           <option value="bl">Bottom left</option>
           <option value="bc">Bottom center</option>
           <option value="br">Bottom right</option>
+          <option value="free">Free (drag it in the picture)</option>
         </select>
       </div>
       <div class="row" id="size-row">
@@ -120,6 +126,11 @@
         <label for="opacity">Opacity</label>
         <input id="opacity" type="range" min="0" max="100" step="1">
         <output id="opacity-out"></output>
+      </div>
+
+      <div class="row" id="with-banner-row">
+        <label for="with-banner">Name banner</label>
+        <select id="with-banner" title="Shows one of your name banners on top of this overlay"></select>
       </div>
 
       <div id="chroma-group" class="group">
@@ -147,7 +158,10 @@
           </div>
         </div>
       </div>
-      <button id="reset" type="button" class="link">Reset these settings</button>
+      <div class="links">
+        <button id="duplicate" type="button" class="link">Duplicate this overlay</button>
+        <button id="reset" type="button" class="link">Reset these settings</button>
+      </div>
     </section>
 
     <p class="note">Your own preview in Teams is mirrored, so text in an overlay looks backwards to you. Everyone else sees it the right way round.</p>
@@ -166,8 +180,13 @@
       <pre id="log" class="log"></pre>
     </details>
   </main>
+  <div id="notice" class="notice" role="alert" hidden>
+    <span id="notice-text"></span>
+    <button id="notice-action" type="button" class="link" hidden></button>
+    <button id="notice-close" type="button" class="notice-close" aria-label="Dismiss">×</button>
+  </div>
   <div id="drop-hint" class="drop-hint" hidden>Drop to add overlay</div>
   <script src="MicrosoftTeams.min.js?v=2.60.0"></script>
-  <script src="app.js?v=1.2.0"></script>
+  <script src="app.js?v=1.3.0"></script>
 </body>
 </html>

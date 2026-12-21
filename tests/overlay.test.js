@@ -15,7 +15,7 @@ const check = (name, cond, extra = '') => { console.log((cond ? 'PASS ' : 'FAIL 
   await page.goto(BASE);
   await page.waitForFunction(() => window.__overlay);
   await page.evaluate(() => window.__overlay.restored);
-  check('version shown', (await page.evaluate(() => window.__overlay.APP_VERSION)) === '1.2.0');
+  check('version shown', (await page.evaluate(() => window.__overlay.APP_VERSION)) === '1.3.0');
   check('status line standalone', (await page.textContent('#status-line')).includes('Not in Teams'));
 
   // helpers in page
@@ -51,6 +51,7 @@ const check = (name, cond, extra = '') => { console.log((cond ? 'PASS ' : 'FAIL 
   await page.waitForFunction(() => window.__overlay.state.items.length === 1 && window.__overlay.state.source);
   check('png added + active + thumb', await page.evaluate(() => { const s = window.__overlay.state; return s.activeId === s.items[0].id && s.items[0].thumb.startsWith('data:image/png'); }));
   check('selecting file switched to My overlay', await page.evaluate(() => window.__overlay.state.selected === window.__overlay.CUSTOM_ID));
+  await page.evaluate(() => window.__overlay.updateSettings({ fit: 'fill' }));
   for (const mode of ['webgl', '2d']) {
     await page.evaluate((m) => window.__overlay.useRenderer(m), mode);
     const r = await page.evaluate(async () => { const s = await T.sample(1280, 720, [[100, 360], [1100, 360]]); return s; });

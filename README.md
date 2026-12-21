@@ -18,7 +18,10 @@ The app has two parts, both in this repo:
 - **Overlay library:** keep several overlays and switch with one click. Add files with the picker or by dropping them on the panel.
 - Overlay a PNG, GIF, animated WebP/APNG, JPEG, MP4, WebM or MOV file. Videos loop silently.
 - **Name banner:** type your name and title and get a lower-third banner in one of four styles, no image needed. You can add a logo (PNG, JPG, WebP or SVG) and choose whether it sits left of, right of or above your name, and how big it is.
-- Placement: stretch, fit inside, fill and crop, or a corner or edge (top/bottom left, center, right) with size and margin sliders.
+- **Banner on top of an overlay:** each file overlay can carry one of your name banners, so a logo or frame and your name show together.
+- **Layout preview:** a small picture shows where everything sits. Drag an overlay or banner to move it (it snaps to the middle), or use the arrow keys.
+- Placement: stretch, fit inside, fill and crop, a corner or edge (top/bottom left, center, right) with size and margin sliders, or free. New files start with a placement that suits their shape.
+- **Duplicate** an overlay to make a variant, and **Undo** a removal.
 - Opacity control.
 - Green-screen removal: the key color is detected automatically when you add a video, you can click the screen color in a preview to pick it, and similarity and edge softness are adjustable.
 - GPU (WebGL2) compositing, with an automatic fallback to a 2D canvas when only software WebGL is available or frames are slow.
@@ -76,7 +79,7 @@ Bump `APP_VERSION` in `app.js` and the `?v=` query strings in `index.html` toget
 
 ## Tests
 
-See [tests/README.md](tests/README.md).
+`npm install`, `npx playwright install chromium`, then `npm test`. GitHub runs the same tests on every pull request. See [tests/README.md](tests/README.md).
 
 ## License
 
