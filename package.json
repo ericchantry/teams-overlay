@@ -1,0 +1,11 @@
+{
+  "name": "teams-overlay",
+  "private": true,
+  "description": "Test tooling only. The app itself has no build step or dependencies.",
+  "scripts": {
+    "test": "node tests/run.js"
+  },
+  "devDependencies": {
+    "playwright": "1.63.0"
+  }
+}
